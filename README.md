@@ -18,7 +18,7 @@ models bluff with and without the verifier.
 - **Benchmark**: 42 positions from 16 openings (tactical, punish-the-mistake, balanced, winning,
   endgame), new games played by Stockfish so no model has memorised them. Every legal move in
   every position is scored at depth 14 (`data/positions.json`, built by `tools/gen-positions.mjs`).
-- **Models**: Anthropic, OpenAI, Google, xAI and NVIDIA Nemotron (open weights).
+- **Models**: Anthropic, OpenAI, Google and xAI. Open-weight models (NVIDIA Nemotron) are planned next.
 - **Pages**: `/` scoreboard and wall of bluffs; `/check.html` live demo with your own PGN or FEN.
 
 ## Deploy (Vercel)
@@ -26,8 +26,7 @@ models bluff with and without the verifier.
 1. New GitHub repo with these files; import it in Vercel (framework: Other).
 2. Environment variables: `LAB_KEY` (a long phrase only you know), `KV_REST_API_URL` and
    `KV_REST_API_TOKEN` (connect the existing Upstash database), and an API key per lab you want:
-   `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`, and for Nemotron either
-   `NVIDIA_API_KEY` (build.nvidia.com) or `OPENROUTER_API_KEY` (OpenRouter's free Nemotron endpoints).
+   `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `XAI_API_KEY`.
 3. Deploy, open the site, Owner controls, enter the lab key, Run benchmark.
 
 ## Local

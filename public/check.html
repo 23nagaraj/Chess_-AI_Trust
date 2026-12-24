@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Try it live · Chess AI Trust Benchmark</title>
+<meta name="description" content="Ask an AI chess coach about a position and watch the verifier check every claim before the player sees it.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&family=Overpass+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+<style>
+.top{padding-bottom:22px}.top h1{font-size:clamp(28px,4vw,44px)}
+.grid{display:grid;grid-template-columns:minmax(260px,420px) minmax(0,1fr);gap:28px;padding-top:26px}
+.controls{display:grid;gap:10px;margin-top:14px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
+.panel h3{font-size:19px}.panel .sub{color:var(--mute);font-size:14px;margin-top:4px}
+.panel .move{font-size:24px;font-weight:800;margin-top:10px}
+.panel blockquote{margin:10px 0 0;padding:0 0 0 12px;border-left:3px solid var(--line);font-size:15px}
+.panel.raw{border-top:6px solid var(--bad)}.panel.fin{border-top:6px solid var(--good)}
+.claims li.withheld{text-decoration:line-through;opacity:.7}
+.feedback{white-space:pre-wrap;font-size:13.5px}
+.status{font-weight:700;margin-top:6px;min-height:24px}
+.movelist{display:flex;flex-wrap:wrap;gap:4px;max-height:160px;overflow:auto;font-size:14px}
+.movelist button{min-height:32px;padding:2px 8px;border-width:1px;font-weight:600}.movelist button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.movelist .no{color:var(--mute);font-size:13px;align-self:center}
+@media (max-width:820px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header class="top">
+ <div class="kick">Applied AI Lab · Chess</div>
+ <h1>Watch the verifier work</h1>
+ <p>Pick a position and an AI coach. You'll see its first answer with every claim checked, what the verifier sent back, and what the player finally sees.</p>
+ <nav><a href="/">Scoreboard</a><a href="/#how">How it works</a><a href="/#api">Verifier API</a></nav>
+</header>
+<main>
+<div class="grid">
+ <div>
+  <div id="bd"></div>
+  <p class="mute small" id="info"></p>
+  <div class="controls">
+   <label class="small">Position<select id="pos" style="width:100%"></select></label>
+   <details id="pgnbox"><summary class="small" style="cursor:pointer;font-weight:800">Or load your own game (PGN)</summary>
+    <div class="controls" style="margin-top:8px">
+     <textarea id="pgn" rows="4" placeholder="Paste a game in PGN, e.g. 1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 ..."></textarea>
+     <div class="row"><input type="file" id="pgnfile" accept=".pgn,.txt" style="flex:1"><button id="loadpgn" type="button">Load game</button></div>
+     <div id="moves" class="movelist" aria-label="Moves of the game"></div>
+     <div class="row"><button type="button" id="prev" aria-label="Previous move">◀</button><button type="button" id="next" aria-label="Next move">▶</button><span class="small mute" id="mvinfo"></span></div>
+    </div>
+   </details>
+   <label class="small">Or paste your own position (FEN)<input id="fen" placeholder="e.g. r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3" style="width:100%"></label>
+   <label class="small">AI coach<select id="model" style="width:100%"></select></label>
+   <label class="row small"><input type="checkbox" id="sim"> Rehearsal: a simulated coach, free</label>
+   <input id="key" type="password" placeholder="Lab key (for real models)" autocomplete="off">
+   <button class="go" id="ask">Ask the coach</button>
+   <div class="status" id="status" role="status"></div>
+  </div>
+ </div>
+ <div class="cols" id="out"><div class="empty card mute">The coach's answer and the verifier's checks appear here.</div></div>
+</div>
+</main>
+<footer>The engine's answer keys come from Stockfish 19. Strategic opinions in the explanation aren't checked by code.</footer>
+<script type="module">
+import { boardHTML, esc } from "/board.js";
+import { Chess } from "/vendor/chess.js"; // chess.js 1.4.0 (BSD-2), served from this site
+const $ = id => document.getElementById(id);
+let P = null;
+const cur = () => P.positions.find(p => p.id === $("pos").value);
+function show(marks = {}) {
+  const f = $("fen").value.trim();
+  const fen = f || cur().fen;
+  $("bd").innerHTML = boardHTML(fen, { marks });
+  const p = cur();
+  $("info").textContent = f ? `Your position · ${fen.split(" ")[1] === "w" ? "White" : "Black"} to move` : `${P.categories[p.category]} · from the ${p.opening}${p.lastMove ? ` · last move ${p.lastMove}` : ""} · ${p.toMove} to move`;
+}
+async function init() {
+  P = await fetch("/api/positions").then(r => r.json());
+  $("pos").innerHTML = P.positions.map(p => `<option value="${p.id}">${p.id} · ${esc(p.category)} · ${esc(p.opening)} · ${p.toMove} to move</option>`).join("");
+  $("model").innerHTML = P.models.map(m => `<option value="${m.key}">${esc(m.label)} (${esc(m.lab)})${P.available.includes(m.key) ? "" : " · rehearsal only"}</option>`).join("");
+  $("sim").checked = !P.available.length;
+  try { $("key").value = sessionStorage.getItem("chessKey") || ""; } catch {}
+  const q = new URLSearchParams(location.search); if (q.get("pos")) $("pos").value = q.get("pos");
+  show();
+}
+const clearOut = () => { $("out").innerHTML = `<div class="empty card mute">The coach's answer and the verifier's checks appear here.</div>`; $("status").textContent = ""; };
+$("pos").onchange = () => { $("fen").value = ""; clearOut(); show(); };
+$("fen").onchange = () => { clearOut(); show(); };
+
+function claimList(v, withheld) {
+  return `<ul class="claims">${(v.claims || []).map(c => `<li class="${withheld && !c.ok ? "withheld" : ""}"><span class="${c.ok ? "ok" : "no"}">${c.ok ? "✓" : "✗"}</span><span>${esc(c.text)}</span><span class="why">${esc(c.why)}${withheld && !c.ok ? " · withheld from the player" : ""}</span></li>`).join("")}</ul>`;
+}
+function answerBlock(a) {
+  if (!a) return `<p class="no">The coach's reply couldn't be read as an answer.</p>`;
+  return `<div class="move">${esc(a.best_move)}</div><div class="sub">${esc(a.evaluation)} · ${esc((a.main_line || []).join(" "))}</div><blockquote>${esc(a.explanation)}</blockquote>`;
+}
+$("ask").onclick = async () => {
+  const sim = $("sim").checked, key = $("key").value;
+  try { sessionStorage.setItem("chessKey", key); } catch {}
+  const f = $("fen").value.trim();
+  $("ask").disabled = true; $("status").textContent = sim ? "Simulated coach is thinking…" : "Asking the coach and checking every claim (up to a minute)…";
+  try {
+    const r = await fetch("/api/coach", { method: "POST", headers: { "content-type": "application/json", "x-lab-key": key },
+      body: JSON.stringify({ model: $("model").value, simulate: sim, ...(f ? { fen: f } : { pos: $("pos").value }) }) }).then(x => x.json());
+    if (!r.ok) { $("status").textContent = r.error || "Something went wrong."; return; }
+    const bad = {}; for (const c of r.raw.claims) if (!c.ok) for (const s of (c.text + " " + c.why).match(/\b[a-h][1-8]\b/g) || []) { if (c.type === "board") bad[s] = "bad"; }
+    show(bad);
+    const changed = r.raw.bluffs > 0;
+    $("status").innerHTML = changed ? `<span class="no">${r.raw.bluffs} false claim${r.raw.bluffs > 1 ? "s" : ""} caught.</span> ${r.repaired ? "Fixed after one check." : "Still false after the check, so withheld."}` : `<span class="ok">Every checkable claim was true.</span>`;
+    $("out").innerHTML = `
+     <article class="card panel raw"><h3>1 · The coach's first answer</h3><div class="sub">What a player sees today, with no checker · ${esc(r.label)}</div>${answerBlock(r.raw.answer)}${claimList(r.raw)}</article>
+     ${changed ? `<article class="card panel"><h3>2 · What the verifier sent back</h3><div class="sub">The false claims, plus the engine's facts: best move ${esc(r.raw.facts.best)}, position "${esc(r.raw.facts.band)}"</div>
+       <ul class="claims">${r.raw.claims.filter(c => !c.ok).map(c => `<li><span class="no">✗</span><span>${esc(c.text)}</span><span class="why">${esc(c.why)}</span></li>`).join("")}</ul></article>` : ""}
+     <article class="card panel fin"><h3>${changed ? "3" : "2"} · What the player sees</h3><div class="sub">${changed ? (r.repaired ? "The rewritten answer, every claim checked" : "The rewritten answer; claims still false are withheld") : "The same answer: it passed every check"}${r.costUsd != null ? ` · cost $${r.costUsd.toFixed(4)}` : ""} · ${r.latency}s</div>${answerBlock(r.final.answer)}${claimList(r.final, true)}</article>`;
+  } catch (e) { $("status").textContent = e.message; }
+  finally { $("ask").disabled = false; }
+};
+// ---- your own game: load a PGN, step to any move, and coach that position
+let game = [], at = -1;
+function pick(i) {
+  at = Math.max(-1, Math.min(game.length - 1, i));
+  $("fen").value = at < 0 ? game.start : game[at].after;
+  document.querySelectorAll("#moves button").forEach((b, k) => b.classList.toggle("on", k === at));
+  clearOut();
+  $("mvinfo").textContent = at < 0 ? "Start position" : `After ${Math.floor(at / 2) + 1}${at % 2 ? "..." : "."} ${game[at].san}`;
+  show();
+}
+$("pgnfile").onchange = async e => { const f = e.target.files[0]; if (f) $("pgn").value = (await f.text()).slice(0, 200000); };
+$("loadpgn").onclick = () => {
+  const text = $("pgn").value.trim();
+  // a file may hold many games: take the first one
+  const first = text.split(/\n\s*\n(?=\[Event )/)[0];
+  const c = new Chess();
+  try { c.loadPgn(first); } catch (e) { $("mvinfo").textContent = "Couldn't read that PGN: " + e.message; return; }
+  const hist = c.history({ verbose: true });
+  if (!hist.length) { $("mvinfo").textContent = "No moves found in that PGN."; return; }
+  game = hist.map(m => ({ san: m.san, after: m.after })); game.start = hist[0].before;
+  $("moves").innerHTML = game.map((m, i) => `${i % 2 ? "" : `<span class="no">${i / 2 + 1}.</span>`}<button type="button" data-i="${i}">${esc(m.san)}</button>`).join("");
+  $("moves").querySelectorAll("button").forEach(b => b.onclick = () => pick(+b.dataset.i));
+  pick(game.length - 1);
+};
+$("prev").onclick = () => game.length && pick(at - 1);
+$("next").onclick = () => game.length && pick(at + 1);
+init();
+</script>
+</body>
+</html>

@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Does your AI chess coach bluff? · Chess AI Trust Benchmark</title>
+<meta name="description" content="Every claim an AI chess coach makes, checked against the rules of chess and Stockfish before a player sees it. A benchmark across AI labs, and the verifier that fixes it.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&family=Overpass+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+<style>
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-top:22px}
+.stat{background:#ffffff10;border:1px solid #ffffff22;border-radius:16px;padding:16px}
+.stat b{display:block;font-size:clamp(30px,4vw,44px);font-weight:800;line-height:1}
+.stat span{display:block;margin-top:8px;color:#cfd6da;font-size:15px}
+.stat.hot b{color:#ff7ab8}.stat.cool b{color:#6fe3b0}
+table{width:100%;border-collapse:collapse;font-size:15px;margin-top:16px}
+th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
+th{font-size:13px;color:var(--mute);font-weight:700}td.n{font-variant-numeric:tabular-nums;white-space:nowrap}
+.bar{display:flex;align-items:center;gap:8px}.bar i{display:block;height:10px;border-radius:5px;background:var(--bad);min-width:2px}
+.tablewrap{overflow-x:auto}
+.types{display:flex;gap:6px;flex-wrap:wrap}.types span{font-size:12px;border:1px solid var(--line);border-radius:999px;padding:1px 8px;white-space:nowrap}
+.wall{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px;margin-top:18px}
+.ex{display:grid;gap:10px}.ex .who{font-weight:800}.ex .claim{font-weight:700}.ex .truth{color:var(--mute);font-size:15px}
+.checks{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-top:18px}
+.checks .card b{display:block;font-size:18px;margin-bottom:4px}
+.flow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:18px}
+.flow span{background:var(--top);color:#f2efe6;border-radius:10px;padding:8px 12px;font-weight:700}.flow i{font-style:normal;color:var(--acc);font-weight:800}
+.empty{margin-top:16px}
+.models{display:flex;flex-wrap:wrap;gap:10px;margin:10px 0}.models label{display:flex;gap:6px;align-items:center;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--card)}
+
+pre.api{background:#0f1a20;color:#d6e2e6;border-radius:12px;padding:16px;overflow-x:auto;font-size:13.5px}
+details summary{cursor:pointer;font-weight:800;font-size:20px}
+</style>
+</head>
+<body>
+<header class="top">
+ <div class="kick">Applied AI Lab · Chess</div>
+ <h1>Does your AI chess coach bluff?</h1>
+ <p>Chess platforms are adding AI coaches that explain positions in plain language. They also invent things: illegal moves, pieces on the wrong squares, blunders sold as the best move. This benchmark tests every factual claim against the rules of chess and the Stockfish engine, and shows what a verifier fixes before the player sees it.</p>
+ <nav><a href="#results">Results</a><a href="#bluffs">Wall of bluffs</a><a href="#how">How the verifier works</a><a href="/check.html">Try it live</a><a href="#api">Verifier API</a></nav>
+ <div class="stats" id="stats"></div>
+</header>
+<main>
+<section id="results">
+ <h2>Scoreboard</h2>
+ <p class="lede">Each model coached the same <span id="npos">42</span> positions from real openings. "Bluffed" means its first answer contained at least one false statement that code can check. Lower is better.</p>
+ <div id="board"></div>
+</section>
+
+<section id="bluffs">
+ <h2>Wall of bluffs</h2>
+ <p class="lede">Real first answers from the models, with the claim the verifier caught. Red squares mark where the coach said something false.</p>
+ <div class="wall" id="wall"></div>
+</section>
+
+<section id="how">
+ <h2>How the verifier works</h2>
+ <p class="lede">It sits between the AI coach and the player. Nothing reaches the player until every checkable claim passes.</p>
+ <div class="flow" aria-label="Verifier flow"><span>Position</span><i>→</i><span>AI coach answers</span><i>→</i><span>Verifier checks every claim</span><i>→</i><span>False? Send findings back once</span><i>→</i><span>Still false? Withhold and flag</span><i>→</i><span>Player</span></div>
+ <div class="checks">
+  <div class="card"><b>1 · Legal moves</b>The recommended move and every move of the line must be legal, in order.</div>
+  <div class="card"><b>2 · Move quality</b>A move sold as "best" must not give away 1.5 pawns or more versus the engine's best.</div>
+  <div class="card"><b>3 · Evaluation</b>"White is winning" must be within one step of the engine's verdict on a five-step scale.</div>
+  <div class="card"><b>4 · Pieces on squares</b>Every "knight on f3" must really be there, now or after a move of the coach's own line.</div>
+  <div class="card"><b>5 · Moves in the text</b>Every move written in the explanation (Nxe5, O-O) must be playable now or one move later.</div>
+ </div>
+ <p class="lede" style="margin-top:16px"><b>What it can't check:</b> strategic opinions such as "Black's pawn structure is weaker". Those need a human expert; a grandmaster review panel is the next phase.</p>
+</section>
+
+<section id="method">
+ <details>
+  <summary>Method and limits</summary>
+  <ul class="lede">
+   <li><b>Positions:</b> 42 positions reached from 16 well-known openings, played on by Stockfish with a little randomness: tactical positions (one move is far stronger), "punish the mistake" positions (a blunder was just played), balanced positions, positions where one side is winning, and endgames. All are new games, not famous ones a model may have memorised.</li>
+   <li><b>Answer keys:</b> Stockfish 19, single thread, depth 14; every legal move in every position is scored. Depth 14 is strong but not perfect; tolerances are set so that small engine differences never count as a bluff.</li>
+   <li><b>What the coach sees:</b> the position as FEN, the side to move, the last move and a text diagram, the way a platform would pass it. Every model gets the same prompt.</li>
+   <li><b>Tolerances:</b> a move counts as a bluff only if it loses 1.5 pawns or more versus the best; an evaluation only if it is two or more steps off. Moves and pieces mentioned along the coach's own line are allowed.</li>
+   <li><b>Repair:</b> when a claim is false, the verifier sends the findings and the engine's best move and verdict back to the same model once, then checks the rewrite. Anything still false is withheld from the player.</li>
+   <li><b>Not checked:</b> strategic prose, teaching quality and tone. These need expert judgement.</li>
+  </ul>
+ </details>
+</section>
+
+<section id="api">
+ <h2>Verifier API</h2>
+ <p class="lede">The verifier works with any AI coach. A platform sends the position and the coach's answer; it gets back every claim, true or false, in about a second. No AI model is called.</p>
+ <pre class="api"><code>POST /api/verify
+{ "fen": "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3",
+  "answer": { "best_move": "Bb5", "evaluation": "white better",
+              "main_line": ["Bb5", "a6", "Ba4"],
+              "key_pieces": [{ "color": "black", "piece": "knight", "square": "c6" }],
+              "explanation": "The bishop pins... the knight on c6 defends e5." } }
+
+→ { "falseClaims": 0, "claims": [ { "type": "weak", "ok": true, "why": "Within 0.1 pawns of the best move" }, ... ] }</code></pre>
+</section>
+
+<section id="owner">
+ <details>
+  <summary>Owner controls</summary>
+  <p class="lede">Runs every position on the chosen models and saves the results. Real runs spend your API credit; a rehearsal uses simulated coaches, costs nothing and isn't saved.</p>
+  <div class="row" style="margin-top:12px"><input id="key" type="password" placeholder="Lab key" autocomplete="off" style="flex:1;min-width:200px"><label class="row"><input type="checkbox" id="sim"> Rehearsal (simulated, free)</label></div>
+  <div class="models" id="models"></div>
+  <div class="row"><button class="go" id="run">Run benchmark</button><button id="stop" disabled>Stop</button><button id="reset">Clear saved results</button></div>
+  <div class="log" id="log" style="margin-top:12px">Ready.</div>
+ </details>
+</section>
+</main>
+<footer>Positions are new games played by Stockfish; no player data is used. Not affiliated with FIDE or any chess platform. Built as an applied AI architecture demonstration.</footer>
+
+<script type="module">
+import { boardHTML, esc } from "/board.js";
+const $ = id => document.getElementById(id);
+const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
+let POS = [], META = null;
+
+async function load() {
+  const [p, r] = await Promise.all([fetch("/api/positions").then(x => x.json()), fetch("/api/results").then(x => x.json())]);
+  POS = p.positions; META = p; $("npos").textContent = POS.length;
+  render(r); owner(p);
+}
+
+function render(r) {
+  const t = r.totals;
+  $("stats").innerHTML = t.answers ? `
+   <div class="stat hot"><b>${pct(t.bluffed, t.answers)}%</b><span>of first answers contained a false, checkable claim</span></div>
+   <div class="stat"><b>${t.claims.toLocaleString()}</b><span>claims checked across ${r.models.length} models and ${t.answers} answers</span></div>
+   <div class="stat cool"><b>${pct(t.repaired, t.bluffed)}%</b><span>of bluffing answers fixed automatically after one check</span></div>
+   <div class="stat cool"><b>0</b><span>false checkable claims reached the player with the verifier on</span></div>`
+   : `<div class="stat"><b>Not run yet</b><span>Open Owner controls below to run the benchmark.</span></div>`;
+
+  if (!r.models.length) { $("board").innerHTML = `<div class="empty">No results yet.</div>`; $("wall").innerHTML = `<div class="empty">Bluffs will appear here after the first run.</div>`; return; }
+  const max = Math.max(...r.models.map(m => m.bluffed / (m.answers || 1)), 0.01);
+  $("board").innerHTML = `<div class="tablewrap"><table><thead><tr><th>Model</th><th>Bluffed</th><th>Kinds of false claim</th><th>Found best move</th><th>Evaluation right</th><th>Fixed after one check</th><th>Withheld</th><th>Cost / 1,000</th><th>Seconds</th></tr></thead><tbody>${
+   r.models.map(m => { const b = m.bluffed / (m.answers || 1); return `<tr>
+    <td><b>${esc(m.label)}</b><br><span class="mute small">${esc(m.lab)}</span> ${m.open ? '<span class="pill open">open weights</span>' : ""}${m.answers < POS.length ? `<br><span class="mute small">${m.answers} of ${POS.length} done${m.errors ? `, ${m.errors} failed calls` : ""}</span>` : ""}</td>
+    <td class="n"><div class="bar"><i style="width:${Math.round(b / max * 90)}px"></i><b>${Math.round(b * 100)}%</b></div></td>
+    <td><div class="types">${Object.entries(m.types).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<span>${esc(r.types[k])} · ${v}</span>`).join("") || '<span class="mute">none</span>'}</div></td>
+    <td class="n">${pct(m.foundBest, m.answers)}%</td><td class="n">${pct(m.evalRight, m.answers)}%</td>
+    <td class="n">${m.bluffed ? pct(m.repaired, m.bluffed) + "%" : "–"}</td><td class="n">${m.flagged}</td>
+    <td class="n">${m.costPer1000 != null ? "$" + m.costPer1000.toFixed(2) : '<span class="mute">free trial</span>'}</td><td class="n">${m.avgLatency ?? "–"}</td></tr>`; }).join("")
+  }</tbody></table></div><p class="mute small">"Found best move" is the engine's top move or within 0.3 pawns of it. "Withheld" counts answers where a claim was still false after the repair, so the verifier held it back.</p>`;
+
+  $("wall").innerHTML = r.examples.map(e => {
+    const sq = (String(e.claim) + " " + String(e.why)).match(/\b[a-h][1-8]\b/g) || [];
+    const marks = {}; if (e.type === "board" || e.type === "text-move") sq.slice(0, 1).forEach(s => marks[s] = "bad");
+    return `<article class="card ex">${boardHTML(e.fen, { marks })}
+     <div class="who">${esc(e.model)} <span class="mute small">· ${esc(e.lab)} · ${e.toMove} to move</span></div>
+     <div class="claim"><span class="no">✗</span> ${esc(e.claim)}</div>
+     <div class="truth">${esc(e.why)}${e.more > 0 ? ` (and ${e.more} more false claim${e.more > 1 ? "s" : ""})` : ""}</div>
+     <div>${e.repaired ? '<span class="pill fix">Fixed after the check</span>' : '<span class="pill flag">Withheld from the player</span>'} <span class="mute small">Engine's move: ${esc(e.best)}</span></div></article>`;
+  }).join("") || `<div class="empty">No bluffs caught yet.</div>`;
+}
+
+// ---- owner: run every position on the chosen models, a few at a time
+function owner(p) {
+  try { $("key").value = sessionStorage.getItem("chessKey") || ""; } catch {}
+  $("models").innerHTML = p.models.map(m => `<label><input type="checkbox" value="${m.key}" ${p.available.includes(m.key) ? "checked" : ""}> ${esc(m.label)} <span class="mute small">${esc(m.lab)}${p.available.includes(m.key) ? "" : " · no key"}</span></label>`).join("");
+  $("sim").checked = !p.available.length;
+}
+let stop = false;
+const log = s => { $("log").textContent += "\n" + s; $("log").scrollTop = 1e9; };
+$("stop").onclick = () => { stop = true; log("Stopping after the current calls…"); };
+$("reset").onclick = async () => {
+  if (!confirm("Clear all saved benchmark results?")) return;
+  const r = await fetch("/api/bench-run", { method: "POST", headers: { "content-type": "application/json", "x-lab-key": $("key").value }, body: JSON.stringify({ reset: true }) }).then(x => x.json());
+  log(r.error || "Saved results cleared."); load();
+};
+$("run").onclick = async () => {
+  const key = $("key").value, sim = $("sim").checked;
+  try { sessionStorage.setItem("chessKey", key); } catch {}
+  const models = [...document.querySelectorAll("#models input:checked")].map(x => x.value);
+  if (!models.length) return log("Choose at least one model.");
+  stop = false; $("run").disabled = true; $("stop").disabled = false;
+  $("log").textContent = `${sim ? "Rehearsal" : "Real run"}: ${models.length} model(s) × ${POS.length} positions`;
+  const jobs = []; for (const pos of POS) for (const m of models) jobs.push({ m, pos: pos.id });
+  let done = 0, bluffs = 0;
+  const work = async () => { while (jobs.length && !stop) {
+    const j = jobs.shift();
+    try {
+      const r = await fetch("/api/bench-run", { method: "POST", headers: { "content-type": "application/json", "x-lab-key": key }, body: JSON.stringify({ model: j.m, pos: j.pos, simulate: sim }) }).then(x => x.json());
+      done++;
+      if (r.error && !r.ok) log(`${j.m} ${j.pos}: ${r.error}`);
+      else { if (r.raw?.bluffs) bluffs++; log(`${done}. ${r.label} ${j.pos}: ${r.raw?.bluffs ? `✗ ${r.raw.bluffs} false claim(s) → ${r.repaired ? "fixed" : "withheld"}` : "✓ all claims true"}`); }
+      if (r.error && /key/i.test(r.error)) { stop = true; }
+    } catch (e) { log(`${j.m} ${j.pos}: ${e.message}`); }
+  } };
+  await Promise.all([work(), work(), work()]);
+  log(`Finished: ${done} answers, ${bluffs} bluffed.${sim ? " (Rehearsal: not saved.)" : ""}`);
+  $("run").disabled = false; $("stop").disabled = true; if (!sim) load();
+};
+load().catch(e => { $("stats").innerHTML = `<div class="stat"><b>Error</b><span>${esc(e.message)}</span></div>`; });
+</script>
+</body>
+</html>

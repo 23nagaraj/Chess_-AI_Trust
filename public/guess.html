@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guess the GM's move</title>
+<meta name="description" content="Ten moments from a real grandmaster game. Guess the move the grandmaster played, then see what Stockfish wanted, what other fans picked, and why.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&family=Overpass+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+<style>
+.top{padding-bottom:20px}.top h1{font-size:clamp(28px,4.4vw,50px)}
+.match{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}.match span{background:#ffffff14;border:1px solid #ffffff2a;border-radius:999px;padding:5px 12px;font-weight:700;font-size:14px}
+.grid{display:grid;grid-template-columns:minmax(280px,560px) minmax(0,1fr);gap:28px;padding-top:24px}
+.cboard{position:relative}.cboard .sq{cursor:pointer}
+.arrows{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.sq .dot{position:absolute;width:30%;height:30%;border-radius:50%;background:#1d6fd6aa;pointer-events:none}
+.sq .ring{position:absolute;inset:6%;border-radius:50%;border:5px solid #1d6fd6aa;pointer-events:none}
+.sq.sel{box-shadow:inset 0 0 0 4px #1d6fd6}.sq.last{background-image:linear-gradient(#f5d90a55,#f5d90a55)}
+.boardwrap{grid-template-columns:26px minmax(0,1fr)}
+.evalbar.hidden i{height:50%!important;background:#888}.evalbar.hidden b{opacity:0}
+.progress{display:flex;gap:6px;margin:6px 0 14px}.progress i{flex:1;height:8px;border-radius:4px;background:var(--line)}.progress i.done{background:var(--good)}.progress i.now{background:var(--acc)}
+.prompt{font-size:20px;line-height:1.45}.prompt b{font-weight:800}
+.clock{display:inline-flex;gap:6px;align-items:center;background:var(--top);color:#fff;border-radius:8px;padding:3px 10px;font-family:"Overpass Mono",monospace;font-weight:700}
+.score{font-size:15px;color:var(--mute);margin-top:10px}
+.reveal{display:grid;gap:12px;margin-top:6px}
+.row3{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.tile{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--card)}.tile small{display:block;color:var(--mute);font-size:13px;font-weight:700}.tile b{font-size:24px;font-weight:800}.tile span{display:block;font-size:13px;color:var(--mute)}
+.tile.vid{border:2px solid #1f9d55}.tile.sf{border:2px solid #1d6fd6}.tile.you{border:2px solid var(--acc)}
+.pts{font-size:22px;font-weight:800}
+.bars{display:grid;gap:6px}.bar{display:grid;grid-template-columns:64px 1fr 44px;gap:8px;align-items:center;font-size:14px}.bar i{display:block;height:12px;border-radius:6px;background:var(--line)}.bar i b{display:block;height:100%;border-radius:6px;background:var(--acc)}.bar.vm i b{background:#1f9d55}
+.explain{font-size:17px;line-height:1.5;border-left:4px solid var(--good);padding-left:12px}
+.kib{border:1px dashed var(--line);border-radius:12px;padding:10px 12px;font-size:14px;color:var(--mute)}
+.final{text-align:center;padding:24px}.final .big{font-size:56px;font-weight:800;color:var(--acc)}
+@media (max-width:900px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header class="top">
+ <div class="kick">Applied AI Lab · Chess · Fan game</div>
+ <h1 id="title">Guess the GM's move</h1>
+ <p id="lede">Ten moments from a real grandmaster game. Guess the move the grandmaster actually played. Engines tell you the best move; grandmasters are human, and don't always play it.</p>
+ <div class="match" id="match"></div>
+</header>
+<main>
+<div class="grid">
+ <div>
+  <div id="bd"></div>
+  <p class="small mute" id="hint" style="margin-top:10px">Click one of your pieces, then the square to move it to.</p>
+ </div>
+ <div>
+  <div class="progress" id="prog" aria-label="Progress"></div>
+  <article class="card" id="panel" aria-live="polite"></article>
+ </div>
+</div>
+</main>
+<footer>Moves and clock times are from the official game record. Evaluations from Stockfish 19 at depth 14. Explanations are written by an AI from Stockfish's facts and checked by the verifier before they're shown. Not affiliated with any player or event.</footer>
+<script type="module">
+import { boardHTML, esc, evalBarHTML, evalText, arrowsSVG, GRADE, GRADE_LABEL } from "/board.js";
+import { Chess } from "/vendor/chess.js";
+const $ = id => document.getElementById(id);
+const store = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
+let G = null, i = 0, sel = null, phase = "guess", guess = null, state = null;
+const SK = () => `guess:${G.id}`;
+const fmtClock = s => s == null ? "" : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+const surname = n => n.split(",")[0].trim();
+const M = () => G.moments[i];
+
+async function init() {
+  const q = new URLSearchParams(location.search);
+  G = await fetch("/api/guess" + (q.get("game") ? `?game=${encodeURIComponent(q.get("game"))}` : "")).then(r => r.json());
+  if (G.error) { $("panel").textContent = G.error; return; }
+  const player = surname(G.player), opp = surname(G.guessSide === "black" ? G.white : G.black);
+  $("title").textContent = `Guess ${player}'s move`;
+  document.title = `Guess ${player}'s move · ${G.white} vs ${G.black}`;
+  $("lede").textContent = `Ten moments from ${G.white} vs ${G.black}. You play ${player}'s side: guess the move ${player} actually played. Engines tell you the best move; grandmasters are human, and don't always play it.`;
+  $("match").innerHTML = `<span>${esc(G.white)} ${esc(G.whiteElo)}</span><span>${esc(G.black)} ${esc(G.blackElo)}</span><span>${esc(G.event)}</span><span>${esc(G.date.replaceAll(".", "-"))}</span>`;
+  state = store.get(SK()) || { answers: {} };
+  i = G.moments.findIndex(m => !state.answers[m.id]); if (i < 0) return finish();
+  show();
+}
+function progress() { $("prog").innerHTML = G.moments.map((m, k) => `<i class="${state.answers[m.id] ? "done" : k === i ? "now" : ""}"></i>`).join(""); }
+
+function draw(arrows = [], reveal = false) {
+  const m = M(), flip = m.toMove === "black";
+  const top = m.moves[0];
+  const bar = reveal ? evalBarHTML(top.white, "white", flip) : `<div class="evalbar hidden" aria-label="Evaluation hidden until you guess"><i></i><b>?</b></div>`;
+  $("bd").innerHTML = `<div class="boardwrap">${bar}<div class="cboard" id="cb">${boardHTML(m.fen)}${arrowsSVG(arrows, flip)}</div></div>`;
+  if (m.prev) for (const s of [m.prev.from, m.prev.to]) $("bd").querySelector(`[data-sq="${s}"]`)?.classList.add("last");
+  if (phase === "guess") {
+    if (sel) {
+      $("bd").querySelector(`[data-sq="${sel}"]`)?.classList.add("sel");
+      for (const mv of m.moves.filter(x => x.from === sel)) { const el = $("bd").querySelector(`[data-sq="${mv.to}"]`); el?.insertAdjacentHTML("beforeend", el.querySelector(".pc") ? '<span class="ring"></span>' : '<span class="dot"></span>'); }
+    }
+    $("cb").onclick = e => { const sq = e.target.closest(".sq")?.dataset.sq; if (sq) click(sq); };
+  }
+}
+function click(sq) {
+  const m = M();
+  const target = sel && m.moves.filter(x => x.from === sel && x.to === sq);
+  if (target && target.length) return submit(target.find(x => /=Q/.test(x.san)) || target[0]);
+  sel = m.moves.some(x => x.from === sq) && sel !== sq ? sq : null; draw();
+}
+
+function show() {
+  phase = "guess"; sel = null; guess = null; progress();
+  const m = M(), player = surname(G.player);
+  const prev = m.prev ? `${surname(m.prev.side === "w" ? G.white : G.black)} has just played <b>${m.prev.no}${m.prev.side === "w" ? "." : "..."} ${esc(m.prev.san)}</b>.` : "";
+  const clock = m.clockLeft != null ? ` ${player} has <span class="clock">⏱ ${fmtClock(m.clockLeft + Math.max(0, m.timeSpent || 0))}</span> on the clock.` : "";
+  $("panel").innerHTML = `<div class="small mute">Moment ${i + 1} of ${G.moments.length} · move ${m.moveNo}</div>
+    <p class="prompt">${prev}${clock}<br><b>What did ${esc(player)} play?</b></p>
+    <p class="small mute">${m.moves.length} legal moves. Click a piece on the board, then its square.</p>
+    <div class="row"><button type="button" id="skip">I don't know, show me</button></div>
+    <p class="score">Your score so far: <b>${total()}</b> points</p>`;
+  $("skip").onclick = () => submit(null);
+  $("hint").style.visibility = "visible";
+  draw();
+}
+const total = () => Object.values(state.answers).reduce((a, x) => a + (x.pts || 0), 0);
+
+async function submit(mv) {
+  const m = M(); phase = "reveal"; guess = mv; $("hint").style.visibility = "hidden";
+  const played = m.moves.find(x => x.san === m.played.san), best = m.moves[0];
+  const pts = !mv ? 0 : mv.san === played.san ? 3 : mv.grade === "best" ? 2 : mv.grade === "good" ? 1 : 0;
+  state.answers[m.id] = { move: mv?.san || null, pts }; store.set(SK(), state);
+  // arrows: the GM's move (green), Stockfish's (blue) if different, yours (pink) if different
+  const arrows = [{ from: played.from, to: played.to, color: "#1f9d55", width: 0.2, opacity: 0.95 }];
+  if (best.san !== played.san) arrows.push({ from: best.from, to: best.to, color: "#1d6fd6", width: 0.14, opacity: 0.85 });
+  if (mv && mv.san !== played.san && mv.san !== best.san) arrows.push({ from: mv.from, to: mv.to, color: "#d6127e", width: 0.12, opacity: 0.8 });
+  draw(arrows, true); progress();
+  let votes = G.votes[m.id] || {};
+  if (mv) { try { const r = await fetch("/api/guess", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ game: G.id, moment: m.id, move: mv.san }) }).then(x => x.json()); if (r.votes) votes = G.votes[m.id] = r.votes; } catch {} }
+  const player = surname(G.player), rank = m.moves.indexOf(played) + 1;
+  const verdict = !mv ? "No guess this time." : mv.san === played.san ? `You played like ${esc(player)}! +3` : mv.grade === "best" ? "Engine-perfect, but not what the GM chose. +2" : mv.grade === "good" ? "A good move, not the GM's. +1" : `Not this time: ${esc(mv.san)} was ${GRADE_LABEL[mv.grade].toLowerCase()}. +0`;
+  const spent = m.timeSpent != null && m.timeSpent > 0 ? `spent ${m.timeSpent >= 60 ? Math.floor(m.timeSpent / 60) + " min " : ""}${m.timeSpent % 60}s, ${fmtClock(m.clockLeft)} left` : m.clockLeft != null ? `${fmtClock(m.clockLeft)} left` : "";
+  const sum = Object.values(votes).reduce((a, n) => a + n, 0);
+  const top = Object.entries(votes).sort((a, b) => b[1] - a[1]).slice(0, 4);
+  const human = played.san === best.san ? `The engine agrees: ${esc(played.san)} was the best move.` : `The engine preferred <b>${esc(best.san)}</b> (${evalText(best.white)}). ${esc(player)}'s choice was its #${rank} of ${m.moves.length}, ${played.loss <= 30 ? "practically as good" : played.loss <= 100 ? "slightly less precise" : "a human, practical choice"} (${evalText(played.white)}).`;
+  $("panel").innerHTML = `<div class="small mute">Moment ${i + 1} of ${G.moments.length} · move ${m.moveNo}</div>
+   <div class="pts">${verdict}</div>
+   <div class="reveal">
+    <div class="row3">
+     <div class="tile vid"><small>${esc(player)} played</small><b>${esc(played.san)}</b><span>${spent}</span></div>
+     <div class="tile sf"><small>Stockfish's best</small><b>${esc(best.san)}</b><span>${evalText(best.white)} · ${esc(best.band)}</span></div>
+     <div class="tile you"><small>Your guess</small><b>${mv ? esc(mv.san) : "–"}</b><span>${mv ? `${evalText(mv.white)} · <span style="color:${GRADE[mv.grade]};display:inline">${GRADE_LABEL[mv.grade]}</span>` : "skipped"}</span></div>
+    </div>
+    <p>${human}</p>
+    <div><b>Why ${esc(played.san)}?</b><div class="explain" id="why"><span class="mute">Checking the explanation…</span></div></div>
+    <div><b>What fans picked</b> <span class="small mute">${sum} guess${sum === 1 ? "" : "es"} so far</span>
+     <div class="bars" style="margin-top:6px">${sum ? top.map(([s, n]) => `<div class="bar${s === played.san ? " vm" : ""}"><span>${esc(s)}</span><i><b style="width:${Math.round(n / sum * 100)}%"></b></i><span>${Math.round(n / sum * 100)}%</span></div>`).join("") : '<span class="small mute">You\'re the first.</span>'}</div></div>
+    <div class="kib">Kibitz, a human-move AI: its prediction for this moment would appear here once connected.</div>
+    <div class="row"><button class="go" id="next">${i + 1 < G.moments.length ? "Next moment →" : "See your result"}</button></div>
+   </div>`;
+  $("next").onclick = () => { i++; if (i >= G.moments.length) finish(); else show(); };
+  try {
+    const r = await fetch("/api/guess-explain", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ game: G.id, moment: m.id }) }).then(x => x.json());
+    if (M() !== m) return;
+    $("why").innerHTML = r.text && !r.falseKept ? `${esc(r.text)}<div class="small mute" style="margin-top:6px">✓ ${r.checked} claims checked against Stockfish · written by ${esc(r.model)}${r.caught?.length ? ` · the verifier caught and fixed ${r.caught.length} false claim${r.caught.length > 1 ? "s" : ""} first` : ""}</div>` : `<span class="mute">Stockfish's line: ${esc(played.line.join(" "))}</span>`;
+  } catch { $("why").innerHTML = `<span class="mute">Stockfish's line: ${esc(played.line.join(" "))}</span>`; }
+}
+
+function finish() {
+  i = G.moments.length - 1; progress();
+  const player = surname(G.player), ans = state.answers, n = G.moments.length;
+  const matched = G.moments.filter(m => ans[m.id]?.move === m.played.san).length;
+  const engine = G.moments.filter(m => ans[m.id]?.move === m.moves[0].san).length;
+  const pts = total();
+  const share = `I matched ${player} on ${matched} of ${n} moves (${pts}/${n * 3} points) in "Guess ${player}'s move": ${location.origin}/guess.html`;
+  $("panel").innerHTML = `<div class="final"><div class="small mute">Your result</div><div class="big">${pts}<span style="font-size:24px">/${n * 3}</span></div>
+    <p class="prompt">You played like <b>${esc(player)}</b> on <b>${matched}</b> of ${n} moves, and found Stockfish's move on <b>${engine}</b>.</p>
+    <p>The game: ${esc(G.white)} vs ${esc(G.black)}, ${esc(G.result)}${G.result === (G.guessSide === "black" ? "0-1" : "1-0") ? `, a win for ${esc(player)}` : ""}.</p>
+    <p class="mute">${matched >= 7 ? "Grandmaster instincts." : matched >= 4 ? "Strong club player's eye." : "The human choices are the hardest to guess. That's the point."}</p>
+    <div class="row" style="justify-content:center"><button class="go" id="copy">Copy my result</button><button id="again">Play again</button></div>
+    <p class="small mute" id="copied"></p></div>`;
+  $("copy").onclick = async () => { try { await navigator.clipboard.writeText(share); $("copied").textContent = "Copied. Paste it anywhere."; } catch { $("copied").textContent = share; } };
+  $("again").onclick = () => { state = { answers: {} }; store.set(SK(), state); i = 0; show(); };
+  draw([], true);
+}
+init();
+</script>
+</body>
+</html>

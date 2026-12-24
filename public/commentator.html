@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Commentator board · Chess AI Trust</title>
+<meta name="description" content="Every legal move scored before it is played: click a piece to see where it can go and how the evaluation would change, then ask an AI why, with every claim checked.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&family=Overpass+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+<style>
+.top{padding-bottom:22px}.top h1{font-size:clamp(28px,4vw,46px)}
+.grid{display:grid;grid-template-columns:minmax(280px,560px) minmax(0,1fr);gap:28px;padding-top:24px}
+.cboard{position:relative}.cboard .sq{cursor:pointer}
+.arrows{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.sq .dot{position:absolute;width:34%;height:34%;border-radius:50%;box-shadow:0 0 0 2px #0006;pointer-events:none}
+.sq .ring{position:absolute;inset:6%;border-radius:50%;border:5px solid;pointer-events:none}
+.sq.sel{box-shadow:inset 0 0 0 4px #1d6fd6}
+.boardwrap{grid-template-columns:26px minmax(0,1fr)}
+.now{margin-top:12px;font-size:17px;min-height:52px}.now b{font-size:20px}
+.preview{font-weight:700}
+.controls{display:grid;gap:10px;margin-top:14px}
+.list{display:grid;gap:6px;margin-top:12px}
+.mv{display:grid;grid-template-columns:14px 70px 70px 88px minmax(0,1fr);gap:10px;align-items:center;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--card);cursor:pointer;text-align:left;min-height:44px;font-weight:400}
+.mv:hover,.mv.on{border-color:var(--ink)}.mv .c{width:14px;height:14px;border-radius:50%}
+.mv .san{font-weight:800;font-size:17px}.mv .ev{font-variant-numeric:tabular-nums;font-weight:700}.mv .gr{font-size:13px;font-weight:700}.mv .ln{color:var(--mute);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.panel h3{font-size:19px}.panel .sub{color:var(--mute);font-size:14px;margin-top:4px}
+.explain{font-size:18px;line-height:1.5;margin-top:12px;border-left:4px solid var(--good);padding-left:12px}
+.caught{margin-top:10px;font-size:14px;border-left:4px solid var(--bad);padding-left:10px}
+.movelist{display:flex;flex-wrap:wrap;gap:4px;max-height:140px;overflow:auto;font-size:14px}
+.movelist button{min-height:32px;padding:2px 8px;border-width:1px;font-weight:600}.movelist button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.movelist .no{color:var(--mute);font-size:13px;align-self:center}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;margin-top:8px}.legend span{display:flex;gap:5px;align-items:center}.legend i{width:12px;height:12px;border-radius:50%;display:inline-block}
+@media (max-width:900px){.grid{grid-template-columns:1fr}.mv{grid-template-columns:14px 60px 60px 80px}.mv .ln{display:none}}
+</style>
+</head>
+<body>
+<header class="top">
+ <div class="kick">Applied AI Lab · Chess</div>
+ <h1>Commentator board</h1>
+ <p>Every legal move scored before it's played. Click a piece to see where it can go and what each move would do to the evaluation. Then ask an AI why, in words you can say on air. Every claim it makes is checked against Stockfish first.</p>
+ <nav><a href="/">Scoreboard</a><a href="/check.html">Verifier demo</a><a href="/#how">How the verifier works</a></nav>
+</header>
+<main>
+<div class="grid">
+ <div>
+  <div id="bd"></div>
+  <div class="now" id="now" aria-live="polite"></div>
+  <div class="legend" aria-label="Colour key"><span><i style="background:#1f9d55"></i>Best</span><span><i style="background:#7cc242"></i>Good</span><span><i style="background:#e6b800"></i>Dubious</span><span><i style="background:#f08c1a"></i>Mistake</span><span><i style="background:#d6123c"></i>Blunder</span></div>
+  <div class="controls">
+   <label class="small">Position<select id="pos" style="width:100%"></select></label>
+   <details id="pgnbox"><summary class="small" style="cursor:pointer;font-weight:800">Load a game (PGN)</summary>
+    <div class="controls" style="margin-top:8px">
+     <textarea id="pgn" rows="3" placeholder="Paste a game in PGN"></textarea>
+     <div class="row"><input type="file" id="pgnfile" accept=".pgn,.txt" style="flex:1"><button id="loadpgn" type="button">Load game</button></div>
+     <div id="moves" class="movelist" aria-label="Moves of the game"></div>
+     <div class="row"><button type="button" id="prev" aria-label="Previous move">◀</button><button type="button" id="next" aria-label="Next move">▶</button><span class="small mute" id="mvinfo"></span></div>
+    </div>
+   </details>
+   <label class="small">Or paste a position (FEN)<input id="fen" placeholder="FEN" style="width:100%"></label>
+   <label class="row small"><input type="checkbox" id="deep"> Deeper analysis (slower, about 6 seconds)</label>
+  </div>
+ </div>
+ <div>
+  <article class="card panel">
+   <h3>Candidate moves</h3>
+   <div class="sub" id="lsub">Hover a move to preview it on the board and the bar. Click to pin it.</div>
+   <div class="list" id="list"></div>
+   <button type="button" id="all" style="margin-top:10px">Show all moves</button>
+  </article>
+  <article class="card panel" style="margin-top:16px" id="whybox">
+   <h3>Why? Ask the AI</h3>
+   <div class="sub">Pick a move first. The AI gets Stockfish's facts for it and explains in plain words. The verifier checks every claim before you see it.</div>
+   <div class="controls">
+    <label class="small">AI model<select id="model" style="width:100%"></select></label>
+    <label class="row small"><input type="checkbox" id="sim"> Rehearsal: a simulated AI, free</label>
+    <input id="key" type="password" placeholder="Lab key (for real models)" autocomplete="off">
+    <button class="go" id="why" disabled>Explain the pinned move</button>
+   </div>
+   <div id="whyout" aria-live="polite"></div>
+  </article>
+ </div>
+</div>
+</main>
+<footer>Scores come from Stockfish 19 (depth 11, or 14 with deeper analysis) and are shown for White: + means White is better. AI explanations are checked by code for legal moves, pieces on squares and the evaluation; strategic opinions are not checked.</footer>
+<script type="module">
+import { boardHTML, esc, evalBarHTML, evalText, arrowsSVG, GRADE, GRADE_LABEL } from "/board.js";
+import { Chess } from "/vendor/chess.js";
+const $ = id => document.getElementById(id);
+let P = null, fen = null, data = null, sel = null, pinned = null, hover = null, showAll = false, req = 0;
+const flip = () => fen.split(" ")[1] === "b";
+const toMove = () => fen.split(" ")[1] === "w" ? "white" : "black";
+
+function bar() {
+  const cur = data?.moves?.[0], shown = hover || pinned;
+  const v = shown ? shown.white : cur ? cur.white : null;
+  return v != null ? evalBarHTML(v, "white", flip()) : '<div class="evalbar"></div>';
+}
+// full redraw: position, selection dots, arrows
+function draw() {
+  if (!fen) return;
+  $("bd").innerHTML = `<div class="boardwrap"><div id="barslot" style="display:contents">${bar()}</div><div class="cboard" id="cb">${boardHTML(fen)}<div id="arrowslot">${arrows(hover || pinned)}</div></div></div>`;
+  if (sel && data) {
+    $("bd").querySelector(`[data-sq="${sel}"]`)?.classList.add("sel");
+    for (const m of data.moves.filter(x => x.from === sel)) {
+      const el = $("bd").querySelector(`[data-sq="${m.to}"]`);
+      if (el) el.insertAdjacentHTML("beforeend", el.querySelector(".pc") ? `<span class="ring" style="border-color:${GRADE[m.grade]}"></span>` : `<span class="dot" style="background:${GRADE[m.grade]}"></span>`);
+    }
+  }
+  const cb = $("cb");
+  cb.onclick = e => { const sq = e.target.closest(".sq")?.dataset.sq; if (sq) clickSquare(sq); };
+  cb.onmousemove = e => {
+    if (!sel || !data) return;
+    const sq = e.target.closest(".sq")?.dataset.sq;
+    const m = data.moves.find(x => x.from === sel && x.to === sq) || null;
+    if (m !== hover) { hover = m; preview(); }
+  };
+  cb.onmouseleave = () => { if (hover) { hover = null; preview(); } };
+}
+// light update while previewing: only the bar, the arrows and the text change
+function preview() {
+  if (!$("cb")) return draw();
+  const slot = $("barslot"); if (slot) slot.innerHTML = bar();
+  $("arrowslot").innerHTML = arrows(hover || pinned);
+  now();
+}
+function arrows(shown) {
+  if (!data?.moves?.length) return "";
+  if (shown) return arrowsSVG([{ from: shown.from, to: shown.to, color: GRADE[shown.grade], width: 0.2, opacity: 0.95 }], flip());
+  const pool = sel ? data.moves.filter(m => m.from === sel) : data.moves.slice(0, 3);
+  return arrowsSVG(pool.slice(0, sel ? 12 : 3).map((m, i) => ({ from: m.from, to: m.to, color: GRADE[m.grade], width: sel ? 0.1 : 0.18 - i * 0.03, opacity: sel ? 0.6 : 0.85 - i * 0.15 })), flip());
+}
+function now() {
+  if (!data) { $("now").innerHTML = `<span class="mute">Scoring every move…</span>`; return; }
+  if (data.gameOver) { $("now").innerHTML = `<b>${data.checkmate ? "Checkmate" : "Game over"}</b>`; return; }
+  const top = data.moves[0], shown = hover || pinned;
+  const base = `<b>Now: ${esc(cap(top.band))}</b> <span class="mute">(${evalText(top.white)} for White) · ${toMove()} to move · ${data.moves.length} legal moves · depth ${data.depth}</span>`;
+  $("now").innerHTML = shown ? `<span class="preview">If ${esc(shown.san)}: ${evalText(shown.white)}, ${esc(shown.band)} · <span style="color:${GRADE[shown.grade]}">${GRADE_LABEL[shown.grade]}</span></span><br><span class="mute small">Stockfish line: ${esc(shown.line.join(" "))}</span>` : base;
+}
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+function list() {
+  if (!data) { $("list").innerHTML = `<p class="mute">Scoring every move…</p>`; return; }
+  const ms = showAll ? data.moves : data.moves.slice(0, 8);
+  $("lsub").textContent = `${data.moves.length} legal moves, best first. Hover to preview, click to pin.`;
+  $("all").textContent = showAll ? "Show the top 8" : `Show all ${data.moves.length} moves`;
+  $("list").innerHTML = ms.map((m, i) => `<button type="button" class="mv${pinned === m ? " on" : ""}" data-i="${data.moves.indexOf(m)}"><span class="c" style="background:${GRADE[m.grade]}"></span><span class="san">${esc(m.san)}</span><span class="ev">${evalText(m.white)}</span><span class="gr" style="color:${GRADE[m.grade]}">${GRADE_LABEL[m.grade]}</span><span class="ln">${esc(m.line.slice(1, 6).join(" "))}</span></button>`).join("");
+  $("list").querySelectorAll(".mv").forEach(b => {
+    const m = data.moves[+b.dataset.i];
+    b.onmouseenter = () => { hover = m; preview(); };
+    b.onmouseleave = () => { hover = null; preview(); };
+    b.onfocus = b.onmouseenter; b.onblur = b.onmouseleave;
+    b.onclick = () => pin(m);
+  });
+}
+function pin(m) { pinned = pinned === m ? null : m; sel = null; $("why").disabled = !pinned; $("why").textContent = pinned ? `Explain ${pinned.san}` : "Explain the pinned move"; $("whyout").innerHTML = ""; list(); draw(); now(); }
+function clickSquare(sq) {
+  if (!data) return;
+  const target = sel && data.moves.find(m => m.from === sel && m.to === sq);
+  if (target) { hover = null; return pin(target); }
+  const own = data.moves.some(m => m.from === sq);
+  sel = own && sel !== sq ? sq : null; hover = null; draw(); now();
+}
+async function load(newFen) {
+  fen = new Chess(newFen).fen(); data = null; sel = null; pinned = null; hover = null; $("whyout").innerHTML = ""; $("why").disabled = true;
+  draw(); now(); list();
+  const my = ++req;
+  try {
+    const r = await fetch("/api/moves", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ fen, deep: $("deep").checked }) }).then(x => x.json());
+    if (my !== req) return;
+    if (r.error) { $("now").textContent = r.error; return; }
+    data = r; draw(); now(); list();
+  } catch (e) { $("now").textContent = e.message; }
+}
+$("all").onclick = () => { showAll = !showAll; list(); };
+$("deep").onchange = () => load(fen);
+$("pos").onchange = () => { $("fen").value = ""; load(P.positions.find(p => p.id === $("pos").value).fen); };
+$("fen").onchange = () => { try { load($("fen").value.trim()); } catch { $("now").textContent = "Not a valid FEN."; } };
+
+// ---- PGN: step to any move of a game
+let game = [], at = -1;
+function step(i) {
+  at = Math.max(-1, Math.min(game.length - 1, i));
+  document.querySelectorAll("#moves button").forEach((b, k) => b.classList.toggle("on", k === at));
+  $("mvinfo").textContent = at < 0 ? "Start position" : `After ${Math.floor(at / 2) + 1}${at % 2 ? "..." : "."} ${game[at].san}`;
+  load(at < 0 ? game.start : game[at].after);
+}
+$("pgnfile").onchange = async e => { const f = e.target.files[0]; if (f) $("pgn").value = (await f.text()).slice(0, 200000); };
+$("loadpgn").onclick = () => {
+  const first = $("pgn").value.trim().split(/\n\s*\n(?=\[Event )/)[0];
+  const c = new Chess();
+  try { c.loadPgn(first); } catch (e) { $("mvinfo").textContent = "Couldn't read that PGN: " + e.message; return; }
+  const h = c.history({ verbose: true });
+  if (!h.length) { $("mvinfo").textContent = "No moves found."; return; }
+  game = h.map(m => ({ san: m.san, after: m.after })); game.start = h[0].before;
+  $("moves").innerHTML = game.map((m, i) => `${i % 2 ? "" : `<span class="no">${i / 2 + 1}.</span>`}<button type="button" data-i="${i}">${esc(m.san)}</button>`).join("");
+  $("moves").querySelectorAll("button").forEach(b => b.onclick = () => step(+b.dataset.i));
+  step(0);
+};
+$("prev").onclick = () => game.length && step(at - 1);
+$("next").onclick = () => game.length && step(at + 1);
+document.addEventListener("keydown", e => { if (!game.length || /input|textarea|select/i.test(e.target.tagName)) return; if (e.key === "ArrowLeft") step(at - 1); if (e.key === "ArrowRight") step(at + 1); });
+
+// ---- explain the pinned move with an AI, verified
+$("why").onclick = async () => {
+  if (!pinned) return;
+  const sim = $("sim").checked, key = $("key").value;
+  try { sessionStorage.setItem("chessKey", key); } catch {}
+  $("why").disabled = true; $("whyout").innerHTML = `<p class="mute">Asking the AI and checking every claim…</p>`;
+  try {
+    const r = await fetch("/api/explain", { method: "POST", headers: { "content-type": "application/json", "x-lab-key": key }, body: JSON.stringify({ fen, move: pinned.san, model: $("model").value, simulate: sim }) }).then(x => x.json());
+    if (!r.ok) { $("whyout").innerHTML = `<p class="no">${esc(r.error || "Something went wrong.")}</p>`; return; }
+    const a = r.final.answer || {}, checked = r.final.claims.length, bad = r.raw.claims.filter(c => !c.ok);
+    const kept = r.final.claims.filter(c => !c.ok);
+    $("whyout").innerHTML = `<div class="explain">${esc(a.explanation || "")}</div>
+      <p class="small"><span class="ok">✓</span> ${checked - kept.length} of ${checked} claims checked and true · ${esc(r.label)}${sim ? " (simulated rehearsal)" : ""} · ${r.latency}s${r.costUsd != null && !sim ? ` · $${r.costUsd.toFixed(4)}` : ""}</p>
+      ${bad.length ? `<div class="caught"><b>Caught before you saw it:</b> ${bad.map(c => `${esc(c.text)} (${esc(c.why)})`).join("; ")}. ${r.repaired ? "The AI corrected it after one check." : "Still false after the check, so those parts are withheld."}</div>` : ""}`;
+  } catch (e) { $("whyout").innerHTML = `<p class="no">${esc(e.message)}</p>`; }
+  finally { $("why").disabled = false; }
+};
+
+async function init() {
+  P = await fetch("/api/positions").then(r => r.json());
+  $("pos").innerHTML = P.positions.map(p => `<option value="${p.id}">${p.id} · ${esc(p.category)} · ${esc(p.opening)} · ${p.toMove} to move</option>`).join("");
+  $("model").innerHTML = P.models.map(m => `<option value="${m.key}">${esc(m.label)} (${esc(m.lab)})${P.available.includes(m.key) ? "" : " · rehearsal only"}</option>`).join("");
+  $("sim").checked = !P.available.length;
+  try { $("key").value = sessionStorage.getItem("chessKey") || ""; } catch {}
+  const q = new URLSearchParams(location.search);
+  if (q.get("fen")) { $("fen").value = q.get("fen"); return load(q.get("fen")); }
+  if (q.get("pos")) $("pos").value = q.get("pos");
+  load(P.positions.find(p => p.id === $("pos").value).fen);
+}
+init();
+</script>
+</body>
+</html>

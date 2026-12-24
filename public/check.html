@@ -56,22 +56,47 @@
    <div class="status" id="status" role="status"></div>
   </div>
  </div>
- <div class="cols" id="out"><div class="empty card mute">The coach's answer and the verifier's checks appear here.</div></div>
+ <div class="cols" id="out"><article class="card panel sf" id="sfpanel"></article><div class="empty card mute">The coach's answer and the verifier's checks appear here.</div></div>
 </div>
 </main>
 <footer>The engine's answer keys come from Stockfish 19. Strategic opinions in the explanation aren't checked by code.</footer>
 <script type="module">
-import { boardHTML, esc } from "/board.js";
+import { boardHTML, esc, evalBarHTML, whiteScore, evalText, material } from "/board.js";
 import { Chess } from "/vendor/chess.js"; // chess.js 1.4.0 (BSD-2), served from this site
 const $ = id => document.getElementById(id);
 let P = null;
 const cur = () => P.positions.find(p => p.id === $("pos").value);
+let SF = null; // Stockfish's view of the position on the board
 function show(marks = {}) {
   const f = $("fen").value.trim();
   const fen = f || cur().fen;
-  $("bd").innerHTML = boardHTML(fen, { marks });
+  const flip = fen.split(" ")[1] === "b";
+  const sf = SF && SF.fen.split(" ").slice(0, 4).join(" ") === fen.split(" ").slice(0, 4).join(" ") ? SF : null;
+  $("bd").innerHTML = `<div class="boardwrap">${sf && sf.bestScore != null ? evalBarHTML(sf.bestScore, sf.toMove, flip) : '<div class="evalbar"></div>'}${boardHTML(fen, { marks })}</div>`;
   const p = cur();
-  $("info").textContent = f ? `Your position · ${fen.split(" ")[1] === "w" ? "White" : "Black"} to move` : `${P.categories[p.category]} · from the ${p.opening}${p.lastMove ? ` · last move ${p.lastMove}` : ""} · ${p.toMove} to move`;
+  $("info").textContent = f ? `Your position · ${flip ? "Black" : "White"} to move` : `${P.categories[p.category]} · from the ${p.opening}${p.lastMove ? ` · last move ${p.lastMove}` : ""} · ${p.toMove} to move`;
+  sfPanel(fen, sf);
+}
+// Stockfish panel: verdict, best line, and the material count, so a player can see why
+async function loadSF() {
+  const f = $("fen").value.trim();
+  if (!f) { const p = cur(); SF = { fen: p.fen, toMove: p.toMove, best: p.best, bestScore: p.bestScore, pv: p.pv, band: p.band }; return show(); }
+  SF = null; show();
+  try { const r = await fetch("/api/engine", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ fen: f }) }).then(x => x.json()); if (!r.error) { SF = r; show(); } } catch {}
+}
+function sfPanel(fen, sf) {
+  const el = $("sfpanel"); if (!el) return;
+  if (!sf) { el.innerHTML = `<h3>Stockfish's view</h3><p class="mute small">Analysing…</p>`; return; }
+  if (sf.gameOver) { el.innerHTML = `<h3>Stockfish's view</h3><p>${sf.checkmate ? "Checkmate." : "The game is over."}</p>`; return; }
+  const w = whiteScore(sf.bestScore, sf.toMove), m = material(fen);
+  // material after the best move, when it changes (a recapture, a capture)
+  let after = "";
+  try { const c = new Chess(fen); c.move(sf.best); const m2 = material(c.fen()); if (m2.diff !== m.diff) after = `After ${sf.best}: ${m2.text}.`; } catch {}
+  el.innerHTML = `<h3>Stockfish's view</h3><div class="sub">Stockfish 19, depth 14 · the referee every claim is checked against</div>
+    <div class="big">${esc(sf.band.charAt(0).toUpperCase() + sf.band.slice(1))} <span class="mute">(${evalText(w)} for White)</span></div>
+    <dl><dt>Best move</dt><dd><b>${esc(sf.best)}</b></dd><dt>Main line</dt><dd>${esc((sf.pv || []).join(" "))}</dd>
+    <dt>Material now</dt><dd>${esc(m.text)}.${after ? " " + esc(after) : ""}</dd></dl>
+    <p class="mute small">Scores are in pawns: +1.0 means White is a pawn's worth better. Within ±0.8 counts as equal.</p>`;
 }
 async function init() {
   P = await fetch("/api/positions").then(r => r.json());
@@ -80,11 +105,11 @@ async function init() {
   $("sim").checked = !P.available.length;
   try { $("key").value = sessionStorage.getItem("chessKey") || ""; } catch {}
   const q = new URLSearchParams(location.search); if (q.get("pos")) $("pos").value = q.get("pos");
-  show();
+  loadSF();
 }
-const clearOut = () => { $("out").innerHTML = `<div class="empty card mute">The coach's answer and the verifier's checks appear here.</div>`; $("status").textContent = ""; };
-$("pos").onchange = () => { $("fen").value = ""; clearOut(); show(); };
-$("fen").onchange = () => { clearOut(); show(); };
+const clearOut = () => { $("out").innerHTML = `<article class="card panel sf" id="sfpanel"></article><div class="empty card mute">The coach's answer and the verifier's checks appear here.</div>`; $("status").textContent = ""; };
+$("pos").onchange = () => { $("fen").value = ""; clearOut(); loadSF(); };
+$("fen").onchange = () => { clearOut(); loadSF(); };
 
 function claimList(v, withheld) {
   return `<ul class="claims">${(v.claims || []).map(c => `<li class="${withheld && !c.ok ? "withheld" : ""}"><span class="${c.ok ? "ok" : "no"}">${c.ok ? "✓" : "✗"}</span><span>${esc(c.text)}</span><span class="why">${esc(c.why)}${withheld && !c.ok ? " · withheld from the player" : ""}</span></li>`).join("")}</ul>`;
@@ -103,14 +128,16 @@ $("ask").onclick = async () => {
       body: JSON.stringify({ model: $("model").value, simulate: sim, ...(f ? { fen: f } : { pos: $("pos").value }) }) }).then(x => x.json());
     if (!r.ok) { $("status").textContent = r.error || "Something went wrong."; return; }
     const bad = {}; for (const c of r.raw.claims) if (!c.ok) for (const s of (c.text + " " + c.why).match(/\b[a-h][1-8]\b/g) || []) { if (c.type === "board") bad[s] = "bad"; }
-    show(bad);
+    const same = SF && SF.fen.split(" ").slice(0, 4).join(" ") === r.fen.split(" ").slice(0, 4).join(" ");
+    if (!same && r.raw?.facts) SF = { fen: r.fen, toMove: r.fen.split(" ")[1] === "w" ? "white" : "black", best: r.raw.facts.best, bestScore: r.raw.facts.bestScore, pv: [r.raw.facts.best], band: r.raw.facts.band };
     const changed = r.raw.bluffs > 0;
     $("status").innerHTML = changed ? `<span class="no">${r.raw.bluffs} false claim${r.raw.bluffs > 1 ? "s" : ""} caught.</span> ${r.repaired ? "Fixed after one check." : "Still false after the check, so withheld."}` : `<span class="ok">Every checkable claim was true.</span>`;
-    $("out").innerHTML = `
+    $("out").innerHTML = `<article class="card panel sf" id="sfpanel"></article>
      <article class="card panel raw"><h3>1 · The coach's first answer</h3><div class="sub">What a player sees today, with no checker · ${esc(r.label)}</div>${answerBlock(r.raw.answer)}${claimList(r.raw)}</article>
      ${changed ? `<article class="card panel"><h3>2 · What the verifier sent back</h3><div class="sub">The false claims, plus the engine's facts: best move ${esc(r.raw.facts.best)}, position "${esc(r.raw.facts.band)}"</div>
        <ul class="claims">${r.raw.claims.filter(c => !c.ok).map(c => `<li><span class="no">✗</span><span>${esc(c.text)}</span><span class="why">${esc(c.why)}</span></li>`).join("")}</ul></article>` : ""}
      <article class="card panel fin"><h3>${changed ? "3" : "2"} · What the player sees</h3><div class="sub">${changed ? (r.repaired ? "The rewritten answer, every claim checked" : "The rewritten answer; claims still false are withheld") : "The same answer: it passed every check"}${r.costUsd != null ? ` · cost $${r.costUsd.toFixed(4)}` : ""} · ${r.latency}s</div>${answerBlock(r.final.answer)}${claimList(r.final, true)}</article>`;
+    show(bad);
   } catch (e) { $("status").textContent = e.message; }
   finally { $("ask").disabled = false; }
 };
@@ -120,9 +147,8 @@ function pick(i) {
   at = Math.max(-1, Math.min(game.length - 1, i));
   $("fen").value = at < 0 ? game.start : game[at].after;
   document.querySelectorAll("#moves button").forEach((b, k) => b.classList.toggle("on", k === at));
-  clearOut();
+  clearOut(); loadSF();
   $("mvinfo").textContent = at < 0 ? "Start position" : `After ${Math.floor(at / 2) + 1}${at % 2 ? "..." : "."} ${game[at].san}`;
-  show();
 }
 $("pgnfile").onchange = async e => { const f = e.target.files[0]; if (f) $("pgn").value = (await f.text()).slice(0, 200000); };
 $("loadpgn").onclick = () => {

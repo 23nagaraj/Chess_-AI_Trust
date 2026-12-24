@@ -18,3 +18,27 @@ export function boardHTML(fen, { marks = {}, flip = null, coords = true } = {}) 
 }
 export const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 export function squaresIn(text) { return [...String(text || "").matchAll(/\b([a-h][1-8])\b/g)].map(m => m[1]); }
+
+// ---- evaluation bar and material, from White's point of view
+// score: centipawns for the side to move (as Stockfish reports it)
+export function whiteScore(score, toMove) { return toMove === "white" ? score : -score; }
+export function evalText(w) {
+  if (Math.abs(w) >= 90000) return (w > 0 ? "White" : "Black") + " mates";
+  const p = w / 100; return (p > 0 ? "+" : p < 0 ? "−" : "") + Math.abs(p).toFixed(1);
+}
+export function evalBarHTML(score, toMove, flip) {
+  const w = whiteScore(score, toMove);
+  const share = Math.abs(w) >= 90000 ? (w > 0 ? 1 : 0) : 1 / (1 + Math.exp(-w / 250)); // White's share of the bar
+  const pct = Math.round(share * 1000) / 10;
+  return `<div class="evalbar${flip ? " flip" : ""}" role="img" aria-label="Engine evaluation ${evalText(w)} for White"><i style="height:${pct}%"></i><b>${evalText(w)}</b></div>`;
+}
+const VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9 }, PNAME = { p: "pawn", n: "knight", b: "bishop", r: "rook", q: "queen" };
+export function material(fen) {
+  const count = { w: {}, b: {} };
+  for (const ch of fen.split(" ")[0]) if (/[pnbrqPNBRQ]/.test(ch)) { const side = ch === ch.toUpperCase() ? "w" : "b", t = ch.toLowerCase(); count[side][t] = (count[side][t] || 0) + 1; }
+  const tot = s => Object.entries(count[s]).reduce((a, [t, n]) => a + VALUE[t] * n, 0);
+  const diff = tot("w") - tot("b");
+  const extra = [];
+  for (const t of ["q", "r", "b", "n", "p"]) { const d = (count.w[t] || 0) - (count.b[t] || 0); if (d) extra.push(`${d > 0 ? "White" : "Black"} has ${Math.abs(d)} more ${PNAME[t]}${Math.abs(d) > 1 ? "s" : ""}`); }
+  return { diff, text: diff === 0 ? (extra.length ? `Material is level in points (${extra.join("; ")})` : "Material is level") : `${diff > 0 ? "White" : "Black"} is ${Math.abs(diff)} point${Math.abs(diff) > 1 ? "s" : ""} of material up (${extra.join("; ")})` };
+}

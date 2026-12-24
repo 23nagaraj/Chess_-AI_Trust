@@ -51,7 +51,7 @@ export default async function handler(req, res) {
     if (pickd.length >= 12 || seen.has(k) || pickd.includes(e)) continue;
     seen.add(k); pickd.push(e);
   }
-  for (const e of pickd) { const p = findPosition(e.pos); e.fen = p.fen; e.toMove = p.toMove; e.best = p.best; e.category = p.category; }
+  for (const e of pickd) { const p = findPosition(e.pos); e.fen = p.fen; e.toMove = p.toMove; e.best = p.best; e.bestScore = p.bestScore; e.band = p.band; e.pv = p.pv; e.category = p.category; }
 
   send(res, 200, { persistent, positions: POSITIONS.length, available: enabledModels().map(m => m.key), totals: tot, models, examples: pickd, types: TYPES });
 }

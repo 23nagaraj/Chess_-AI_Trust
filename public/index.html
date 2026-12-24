@@ -21,7 +21,7 @@ th{font-size:13px;color:var(--mute);font-weight:700}td.n{font-variant-numeric:ta
 .tablewrap{overflow-x:auto}
 .types{display:flex;gap:6px;flex-wrap:wrap}.types span{font-size:12px;border:1px solid var(--line);border-radius:999px;padding:1px 8px;white-space:nowrap}
 .wall{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px;margin-top:18px}
-.ex{display:grid;gap:10px}.ex .who{font-weight:800}.ex .claim{font-weight:700}.ex .truth{color:var(--mute);font-size:15px}
+.ex{display:grid;gap:10px}.sfline{font-size:14px;border-left:4px solid #2b2b2b;padding-left:10px}.ex .who{font-weight:800}.ex .claim{font-weight:700}.ex .truth{color:var(--mute);font-size:15px}
 .checks{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-top:18px}
 .checks .card b{display:block;font-size:18px;margin-bottom:4px}
 .flow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:18px}
@@ -72,6 +72,7 @@ details summary{cursor:pointer;font-weight:800;font-size:20px}
  <details>
   <summary>Method and limits</summary>
   <ul class="lede">
+   <li><b>Models:</b> two models each from Anthropic, OpenAI and Google, plus xAI's Grok. Open-weight models (NVIDIA Nemotron) are planned for the next version.</li>
    <li><b>Positions:</b> 42 positions reached from 16 well-known openings, played on by Stockfish with a little randomness: tactical positions (one move is far stronger), "punish the mistake" positions (a blunder was just played), balanced positions, positions where one side is winning, and endgames. All are new games, not famous ones a model may have memorised.</li>
    <li><b>Answer keys:</b> Stockfish 19, single thread, depth 14; every legal move in every position is scored. Depth 14 is strong but not perfect; tolerances are set so that small engine differences never count as a bluff.</li>
    <li><b>What the coach sees:</b> the position as FEN, the side to move, the last move and a text diagram, the way a platform would pass it. Every model gets the same prompt.</li>
@@ -109,7 +110,7 @@ details summary{cursor:pointer;font-weight:800;font-size:20px}
 <footer>Positions are new games played by Stockfish; no player data is used. Not affiliated with FIDE or any chess platform. Built as an applied AI architecture demonstration.</footer>
 
 <script type="module">
-import { boardHTML, esc } from "/board.js";
+import { boardHTML, esc, evalBarHTML, whiteScore, evalText } from "/board.js";
 const $ = id => document.getElementById(id);
 const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
 let POS = [], META = null;
@@ -144,11 +145,13 @@ function render(r) {
   $("wall").innerHTML = r.examples.map(e => {
     const sq = (String(e.claim) + " " + String(e.why)).match(/\b[a-h][1-8]\b/g) || [];
     const marks = {}; if (e.type === "board" || e.type === "text-move") sq.slice(0, 1).forEach(s => marks[s] = "bad");
-    return `<article class="card ex">${boardHTML(e.fen, { marks })}
+    const flip = e.toMove === "black";
+    return `<article class="card ex"><div class="boardwrap">${evalBarHTML(e.bestScore, e.toMove, flip)}${boardHTML(e.fen, { marks })}</div>
      <div class="who">${esc(e.model)} <span class="mute small">· ${esc(e.lab)} · ${e.toMove} to move</span></div>
      <div class="claim"><span class="no">✗</span> ${esc(e.claim)}</div>
      <div class="truth">${esc(e.why)}${e.more > 0 ? ` (and ${e.more} more false claim${e.more > 1 ? "s" : ""})` : ""}</div>
-     <div>${e.repaired ? '<span class="pill fix">Fixed after the check</span>' : '<span class="pill flag">Withheld from the player</span>'} <span class="mute small">Engine's move: ${esc(e.best)}</span></div></article>`;
+     <div class="sfline"><b>Stockfish:</b> ${esc(e.band.charAt(0).toUpperCase() + e.band.slice(1))} (${evalText(whiteScore(e.bestScore, e.toMove))} for White) · best move <b>${esc(e.best)}</b><br><span class="mute small">${esc((e.pv || []).slice(0, 4).join(" "))}</span></div>
+     <div>${e.repaired ? '<span class="pill fix">Fixed after the check</span>' : '<span class="pill flag">Withheld from the player</span>'} <a class="small" href="/check.html?pos=${e.pos}">Open this position →</a></div></article>`;
   }).join("") || `<div class="empty">No bluffs caught yet.</div>`;
 }
 

@@ -1,0 +1,19 @@
+{
+  "name": "chess-ai-trust",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Does your AI chess coach bluff? A verifier and benchmark for AI chess explanations.",
+  "engines": {
+    "node": "22.x"
+  },
+  "scripts": {
+    "dev": "MOCK_PROVIDERS=1 LAB_KEY=test node test/dev-server.js",
+    "test": "node test/verify-test.mjs"
+  },
+  "dependencies": {
+    "@upstash/redis": "^1.41.1",
+    "chess.js": "^1.4.0",
+    "stockfish": "^19.0.2"
+  }
+}

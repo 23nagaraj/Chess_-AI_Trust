@@ -53,5 +53,12 @@ export default async function handler(req, res) {
   }
   for (const e of pickd) { const p = findPosition(e.pos); e.fen = p.fen; e.toMove = p.toMove; e.best = p.best; e.bestScore = p.bestScore; e.band = p.band; e.pv = p.pv; e.category = p.category; }
 
-  send(res, 200, { persistent, positions: POSITIONS.length, available: enabledModels().map(m => m.key), totals: tot, models, examples: pickd, types: TYPES });
+  // one status per model per position, for the positions grid: c = clean, b = bluffed, e = call failed
+  const grid = {};
+  for (const [mk, rows] of Object.entries(by)) for (const [p, r] of Object.entries(rows)) {
+    if (!findPosition(p)) continue;
+    (grid[p] ||= {})[mk] = !r.ok ? "e" : r.raw?.bluffs > 0 ? "b" : "c";
+  }
+  const order = MODELS.map(m => ({ key: m.key, label: m.label, lab: m.lab }));
+  send(res, 200, { persistent, grid, order, positions: POSITIONS.length, available: enabledModels().map(m => m.key), totals: tot, models, examples: pickd, types: TYPES });
 }

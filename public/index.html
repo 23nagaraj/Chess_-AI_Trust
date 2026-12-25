@@ -31,6 +31,27 @@ th{font-size:13px;color:var(--mute);font-weight:700}td.n{font-variant-numeric:ta
 
 pre.api{background:#0f1a20;color:#d6e2e6;border-radius:12px;padding:16px;overflow-x:auto;font-size:13.5px}
 details summary{cursor:pointer;font-weight:800;font-size:20px}
+.legend{display:flex;flex-wrap:wrap;gap:14px;margin:14px 0 4px;font-size:14px;color:var(--mute)}
+.legend span{display:flex;align-items:center;gap:6px}
+.dot{width:12px;height:12px;border-radius:50%;display:inline-block;flex:none;background:#c9c4b8}
+.dot.c{background:#169b62}.dot.b{background:var(--bad)}.dot.e{background:#e0a100}
+.pfilter{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}.pfilter button{min-height:36px;padding:4px 12px;font-size:14px}
+.pfilter button.on{background:var(--ink);color:var(--bg)}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px;margin-top:10px}
+.pcard{all:unset;cursor:pointer;display:block;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px;box-sizing:border-box}
+.pcard:hover,.pcard:focus-visible{outline:3px solid var(--acc);outline-offset:1px}
+.pcard .board{border-radius:6px}.pcard .t{font-weight:800;font-size:13px;margin-top:6px;display:flex;justify-content:space-between;gap:6px}
+.pcard .o{font-size:12px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pcard .dots{display:flex;gap:4px;flex-wrap:wrap;margin-top:6px}
+.pcard .tally{font-size:12px;font-weight:800}
+dialog#pd{width:min(980px,96vw);max-height:92vh;border:0;border-radius:16px;padding:0;background:var(--bg);color:var(--ink)}
+dialog#pd::backdrop{background:#0009}
+#pd .in{padding:18px;display:grid;grid-template-columns:minmax(0,360px) minmax(0,1fr);gap:20px}
+#pd .bar{position:sticky;top:0;z-index:2;display:flex;justify-content:flex-end;padding:10px 12px;background:var(--bg);border-bottom:1px solid var(--line)}#pd .close{min-height:38px}
+#pd .ans{border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:12px;background:var(--card)}
+#pd .ans h4{margin:0 0 4px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#pd .say{font-size:14px;margin:6px 0}#pd .claims li{font-size:14px}
+@media (max-width:700px){#pd .in{grid-template-columns:1fr}.pgrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}}
 </style>
 </head>
 <body>
@@ -38,7 +59,7 @@ details summary{cursor:pointer;font-weight:800;font-size:20px}
  <div class="kick">Applied AI Lab · Chess</div>
  <h1>Does your AI chess coach bluff?</h1>
  <p>Chess platforms are adding AI coaches that explain positions in plain language. They also invent things: illegal moves, pieces on the wrong squares, blunders sold as the best move. This benchmark tests every factual claim against the rules of chess and the Stockfish engine, and shows what a verifier fixes before the player sees it.</p>
- <nav><a href="#results">Results</a><a href="#bluffs">Wall of bluffs</a><a href="#how">How the verifier works</a><a href="/check.html">Try it live</a><a href="/commentator.html">Commentator board</a><a href="/guess.html">Guess the GM's move</a><a href="#api">Verifier API</a></nav>
+ <nav><a href="#results">Results</a><a href="#positions">All 42 positions</a><a href="#bluffs">Wall of bluffs</a><a href="#how">How the verifier works</a><a href="/check.html">Try it live</a><a href="/commentator.html">Commentator board</a><a href="/guess.html">Guess the GM's move</a><a href="#api">Verifier API</a></nav>
  <div class="stats" id="stats"></div>
 </header>
 <main>
@@ -47,6 +68,15 @@ details summary{cursor:pointer;font-weight:800;font-size:20px}
  <p class="lede">Each model coached the same <span id="npos">42</span> positions from real openings. "Bluffed" means its first answer contained at least one false statement that code can check. Lower is better.</p>
  <div id="board"></div>
 </section>
+
+<section id="positions">
+ <h2>All positions, every model</h2>
+ <p class="lede">Each board is one benchmark position. Each dot is one AI coach's answer on it. Tap a board to see what every model said, which claims were false, and what Stockfish says.</p>
+ <div class="legend"><span><i class="dot c"></i>All claims true</span><span><i class="dot b"></i>Bluffed</span><span><i class="dot e"></i>Call failed</span><span><i class="dot"></i>Not run yet</span></div>
+ <div class="pfilter" id="pfilter"></div>
+ <div class="pgrid" id="pgrid"></div>
+</section>
+<dialog id="pd"><div class="bar"><button class="close" id="pdclose" aria-label="Close">✕ Close</button></div><div id="pdbody"></div></dialog>
 
 <section id="bluffs">
  <h2>Wall of bluffs</h2>
@@ -113,7 +143,7 @@ details summary{cursor:pointer;font-weight:800;font-size:20px}
 import { boardHTML, esc, evalBarHTML, whiteScore, evalText } from "/board.js";
 const $ = id => document.getElementById(id);
 const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
-let POS = [], META = null;
+let POS = [], META = null, RES = null, FILTER = "all";
 
 async function load() {
   const [p, r] = await Promise.all([fetch("/api/positions").then(x => x.json()), fetch("/api/results").then(x => x.json())]);
@@ -130,6 +160,7 @@ function render(r) {
    <div class="stat cool"><b>0</b><span>false checkable claims reached the player with the verifier on</span></div>`
    : `<div class="stat"><b>Not run yet</b><span>Open Owner controls below to run the benchmark.</span></div>`;
 
+  RES = r; grid();
   if (!r.models.length) { $("board").innerHTML = `<div class="empty">No results yet.</div>`; $("wall").innerHTML = `<div class="empty">Bluffs will appear here after the first run.</div>`; return; }
   const max = Math.max(...r.models.map(m => m.bluffed / (m.answers || 1)), 0.01);
   $("board").innerHTML = `<div class="tablewrap"><table><thead><tr><th>Model</th><th>Bluffed</th><th>Kinds of false claim</th><th>Found best move</th><th>Evaluation right</th><th>Fixed after one check</th><th>Withheld</th><th>Cost / 1,000</th><th>Seconds</th></tr></thead><tbody>${
@@ -154,6 +185,62 @@ function render(r) {
      <div>${e.repaired ? '<span class="pill fix">Fixed after the check</span>' : '<span class="pill flag">Withheld from the player</span>'} <a class="small" href="/check.html?pos=${e.pos}">Open this position →</a></div></article>`;
   }).join("") || `<div class="empty">No bluffs caught yet.</div>`;
 }
+
+// ---- positions grid: one small board per position, one dot per model
+const OPEN = { tactical: "Tactical", punish: "Punish the mistake", balanced: "Balanced", winning: "One side winning", endgame: "Endgame" };
+function grid() {
+  const g = RES.grid || {}, order = (RES.order || []).filter(m => META.models.some(x => x.key === m.key));
+  const ran = order.filter(m => POS.some(p => g[p.id]?.[m.key]));
+  const cats = [...new Set(POS.map(p => p.category))];
+  const btn = (k, t) => `<button data-f="${k}" class="${FILTER === k ? "on" : ""}">${t}</button>`;
+  $("pfilter").innerHTML = btn("all", "All") + btn("bluff", "Caught a bluff") + btn("everyone", "Every model bluffed") + btn("clean", "No bluffs") + cats.map(c => btn("cat:" + c, OPEN[c] || c)).join("");
+  $("pfilter").querySelectorAll("button").forEach(b => b.onclick = () => { FILTER = b.dataset.f; grid(); });
+  const show = POS.filter(p => {
+    const st = Object.values(g[p.id] || {}), nb = st.filter(x => x === "b").length;
+    if (FILTER === "bluff") return nb > 0;
+    if (FILTER === "everyone") return st.length > 1 && nb === st.length;
+    if (FILTER === "clean") return st.length > 0 && nb === 0;
+    if (FILTER.startsWith("cat:")) return p.category === FILTER.slice(4);
+    return true;
+  });
+  $("pgrid").innerHTML = show.map(p => {
+    const st = g[p.id] || {}, vals = Object.values(st), nb = vals.filter(x => x === "b").length;
+    const dots = (ran.length ? ran : order).map(m => `<i class="dot ${st[m.key] || ""}" title="${esc(m.label)}: ${{ c: "all claims true", b: "bluffed", e: "call failed" }[st[m.key]] || "not run yet"}"></i>`).join("");
+    return `<button class="pcard" data-p="${p.id}" aria-label="Position ${p.id}, ${esc(p.opening || "")}">
+      ${boardHTML(p.fen, { coords: false })}
+      <div class="t"><span>${p.id.toUpperCase()} · ${p.toMove === "white" ? "White" : "Black"}</span><span class="tally ${nb ? "no" : ""}">${vals.length ? `${nb}/${vals.length} bluffed` : ""}</span></div>
+      <div class="o">${esc(p.opening || OPEN[p.category] || "")}</div>
+      <div class="dots">${dots}</div></button>`;
+  }).join("") || `<div class="empty">No positions match this filter yet.</div>`;
+  $("pgrid").querySelectorAll(".pcard").forEach(b => b.onclick = () => detail(b.dataset.p));
+}
+
+const LABEL = { illegal: "Illegal move", weak: "Bad move sold as best", eval: "Wrong evaluation", board: "Piece not on that square", "text-move": "Impossible move in the text", format: "Unreadable answer", best: "Best move", line: "Line", piece: "Piece" };
+const claimList = cs => `<ul class="claims">${cs.map(c => `<li><span class="${c.ok ? "ok" : "no"}">${c.ok ? "✓" : "✗"}</span><span>${esc(c.text)}</span>${!c.ok && c.why ? `<span class="why">${esc(c.why)}</span>` : ""}</li>`).join("")}</ul>`;
+async function detail(id) {
+  $("pdbody").innerHTML = `<div class="in"><p class="mute">Loading…</p></div>`; $("pd").showModal();
+  let d; try { d = await fetch("/api/position-results?pos=" + id).then(x => x.json()); } catch (e) { $("pdbody").innerHTML = `<div class="in">${esc(e.message)}</div>`; return; }
+  const p = d.pos, flip = p.toMove === "black";
+  const left = `<div><h3 style="margin-bottom:8px">${p.id.toUpperCase()} · ${esc(p.opening || OPEN[p.category] || "")}</h3>
+    <div class="boardwrap">${evalBarHTML(p.bestScore, p.toMove, flip)}${boardHTML(p.fen)}</div>
+    <div class="sfline" style="margin-top:10px"><b>${p.toMove === "white" ? "White" : "Black"} to move.</b>${p.lastMove ? ` Last move: ${esc(p.lastMove)}.` : ""}<br>
+    <b>Stockfish:</b> ${esc(p.band.charAt(0).toUpperCase() + p.band.slice(1))} (${evalText(whiteScore(p.bestScore, p.toMove))} for White) · best move <b>${esc(p.best)}</b><br>
+    <span class="mute small">${esc((p.pv || []).slice(0, 6).join(" "))}</span></div>
+    <p><a class="small" href="/check.html?pos=${p.id}">Ask a coach about this position yourself →</a></p></div>`;
+  const right = d.models.length ? d.models.map(m => {
+    if (!m.ok) return `<div class="ans"><h4><i class="dot e"></i>${esc(m.label)} <span class="mute small">${esc(m.lab)}</span></h4><p class="mute small">The call failed: ${esc(m.error || "")}</p></div>`;
+    const a = m.answer || {};
+    const tag = m.bluffs ? (m.repaired ? '<span class="pill fix">Fixed after the check</span>' : '<span class="pill flag">Withheld from the player</span>') : '<span class="pill fix">All claims true</span>';
+    return `<div class="ans"><h4><i class="dot ${m.bluffs ? "b" : "c"}"></i>${esc(m.label)} <span class="mute small">${esc(m.lab)}</span> ${tag}</h4>
+      <div class="small">Suggested <b>${esc(a.best_move || "–")}</b> ${m.foundBest ? '<span class="ok">✓ best or close</span>' : '<span class="no">✗ not the best</span>'} · said "${esc(a.evaluation || "–")}" ${m.evalRight ? '<span class="ok">✓</span>' : '<span class="no">✗</span>'}</div>
+      ${a.explanation ? `<p class="say">"${esc(a.explanation)}"</p>` : ""}
+      ${m.claims.length ? claimList(m.claims) : ""}
+      ${m.fixed ? `<details class="small" style="margin-top:8px"><summary style="font-size:14px">After the verifier sent the false claims back</summary>${m.fixed.answer?.explanation ? `<p class="say">"${esc(m.fixed.answer.explanation)}"</p>` : ""}${claimList(m.fixed.claims)}</details>` : ""}</div>`;
+  }).join("") : `<div class="empty">No model has been run on this position yet.</div>`;
+  $("pdbody").innerHTML = `<div class="in">${left}<div>${right}</div></div>`;
+}
+$("pdclose").onclick = () => $("pd").close();
+$("pd").addEventListener("click", e => { if (e.target === $("pd")) $("pd").close(); });
 
 // ---- owner: run every position on the chosen models, a few at a time
 function owner(p) {

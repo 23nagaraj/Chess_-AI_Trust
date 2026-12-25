@@ -1,6 +1,8 @@
 // Draws a chess board from a FEN, from the side to move's point of view.
 // marks: { e4: "bad" | "good" | "best" } highlights squares.
-const GLYPH = { k: "\u265A", q: "\u265B", r: "\u265C", b: "\u265D", n: "\u265E", p: "\u265F" };
+// \uFE0E asks for the plain-text form: without it iPhones draw the pawn as a black emoji,
+// ignoring the colour, so White's pawns would look black.
+const GLYPH = { k: "\u265A\uFE0E", q: "\u265B\uFE0E", r: "\u265C\uFE0E", b: "\u265D\uFE0E", n: "\u265E\uFE0E", p: "\u265F\uFE0E" };
 const NAME = { k: "king", q: "queen", r: "rook", b: "bishop", n: "knight", p: "pawn" };
 export function boardHTML(fen, { marks = {}, flip = null, coords = true } = {}) {
   const [place, turn] = fen.split(" ");

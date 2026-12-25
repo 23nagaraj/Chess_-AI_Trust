@@ -35,7 +35,16 @@
 .final{text-align:center;padding:24px}
 .badge{display:inline-block;background:light-dark(#e6f6ee,#0f3a29);color:var(--good);font-weight:800;border-radius:999px;padding:4px 12px;font-size:14px;margin-top:4px}
 .title{font-size:clamp(26px,3.4vw,36px);font-weight:800;margin:6px 0}.stand{margin:10px auto 0;max-width:46ch;border:1px solid var(--line);border-radius:12px;padding:10px 14px;background:var(--card)}.final .big{font-size:56px;font-weight:800;color:var(--acc)}
-@media (max-width:900px){.grid{grid-template-columns:1fr}}
+.mbar{display:none}
+@media (max-width:900px){.grid{grid-template-columns:1fr;gap:16px;padding-top:12px}}
+@media (max-width:700px){
+ .top{padding:14px 16px 14px}.top h1{font-size:26px;margin-top:4px}.top p{font-size:14px;margin-top:6px}.match{display:none}
+ .mbar{display:block;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:10px;font-size:16px;line-height:1.4}
+ .mbar b{font-weight:800}.mbar .clock{font-size:14px;padding:1px 8px}
+ .prompt{font-size:17px}.tile b{font-size:20px}.final .big{font-size:44px}
+ #panel .prompt.ask{display:none}
+ .boardwrap{grid-template-columns:18px minmax(0,1fr)}
+}
 </style>
 </head>
 <body>
@@ -48,6 +57,7 @@
 <main>
 <div class="grid">
  <div>
+  <div id="mbar" class="mbar" aria-live="polite"></div>
   <div id="bd"></div>
   <p class="small mute" id="hint" style="margin-top:10px">Click one of your pieces, then the square to move it to.</p>
  </div>
@@ -111,10 +121,11 @@ function show() {
   const prev = m.prev ? `${surname(m.prev.side === "w" ? G.white : G.black)} has just played <b>${m.prev.no}${m.prev.side === "w" ? "." : "..."} ${esc(m.prev.san)}</b>.` : "";
   const clock = m.clockLeft != null ? ` ${player} has <span class="clock">⏱ ${fmtClock(m.clockLeft + Math.max(0, m.timeSpent || 0))}</span> on the clock.` : "";
   $("panel").innerHTML = `<div class="small mute">Moment ${i + 1} of ${G.moments.length} · move ${m.moveNo}</div>
-    <p class="prompt">${prev}${clock}<br><b>What did ${esc(player)} play?</b></p>
+    <p class="prompt ask">${prev}${clock}<br><b>What did ${esc(player)} play?</b></p>
     <p class="small mute">${m.moves.length} legal moves. Click a piece on the board, then its square.</p>
     <div class="row"><button type="button" id="skip">I don't know, show me</button></div>
     <p class="score">Your score so far: <b>${total()}</b> points</p>`;
+  $("mbar").innerHTML = `<span class="small mute">Moment ${i + 1} of ${G.moments.length}</span><br>${prev}${clock} <b>What did ${esc(player)} play?</b> <span class="small mute">Tap a piece, then its square.</span>`;
   $("skip").onclick = () => submit(null);
   $("hint").style.visibility = "visible";
   draw();
@@ -157,7 +168,8 @@ async function submit(mv) {
     <div class="kib">Kibitz, a human-move AI: its prediction for this moment would appear here once connected.</div>
     <div class="row"><button class="go" id="next">${i + 1 < G.moments.length ? "Next moment →" : "See your result"}</button></div>
    </div>`;
-  $("next").onclick = () => { i++; if (i >= G.moments.length) finish(); else show(); };
+  $("mbar").innerHTML = `<b>${verdict}</b><br>${esc(player)} played <b>${esc(played.san)}</b> · Stockfish: <b>${esc(best.san)}</b>${mv ? ` · you: <b>${esc(mv.san)}</b>` : ""} <span class="small mute">Details below ↓</span>`;
+  $("next").onclick = () => { i++; if (i >= G.moments.length) finish(); else { show(); if (innerWidth <= 700) $("mbar").scrollIntoView({ behavior: "smooth", block: "start" }); } };
   try {
     const r = await fetch("/api/guess-explain", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ game: G.id, moment: m.id }) }).then(x => x.json());
     if (M() !== m) return;
@@ -185,7 +197,7 @@ async function board() {
 }
 const TIERS = [[9, "{p}'s twin", "You read the game almost exactly as {p} did."], [7, "Grandmaster instinct", "Most players never see these moves. You did."], [5, "Master's eye", "You found the human moves, not just the engine ones."], [3, "Strong club player", "You spotted the key moments. The GM's choices are the hardest part."], [0, "Learning {p}'s style", "Grandmaster choices are hard to predict. That's the fun."]];
 function finish() {
-  i = G.moments.length - 1; progress();
+  i = G.moments.length - 1; progress(); $("mbar").innerHTML = "<b>Your result is below ↓</b>";
   const player = surname(G.player), ans = state.answers, n = G.moments.length;
   const matched = G.moments.filter(m => ans[m.id]?.move === m.played.san).length;
   const engine = G.moments.filter(m => ans[m.id]?.move === m.moves[0].san).length;

@@ -44,6 +44,14 @@ details summary{cursor:pointer;font-weight:800;font-size:20px}
 .pcard .o{font-size:12px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pcard .dots{display:flex;gap:4px;flex-wrap:wrap;margin-top:6px}
 .pcard .tally{font-size:12px;font-weight:800}
+.pcard.busy{outline:3px solid var(--acc);outline-offset:1px;animation:busy 1s ease-in-out infinite alternate}
+@keyframes busy{from{box-shadow:0 0 0 0 #ff2d6a00}to{box-shadow:0 0 18px 4px #ff2d6a66}}
+.pcard .dot.fresh,.card.ex.fresh{animation:pop 1.6s ease-out}
+@keyframes pop{0%{transform:scale(1.8);box-shadow:0 0 0 6px #ff2d6a55}100%{transform:scale(1);box-shadow:none}}
+.card.ex.fresh{animation:land 2.4s ease-out}
+@keyframes land{0%{transform:translateY(-12px);box-shadow:0 0 0 4px var(--acc)}60%{box-shadow:0 0 0 4px var(--acc)}100%{transform:none;box-shadow:none}}
+.live{display:none;align-items:center;gap:8px;font-weight:800;color:var(--acc);margin-top:8px}.live.on{display:flex}
+.live i{width:10px;height:10px;border-radius:50%;background:var(--acc);animation:busy .8s infinite alternate}
 dialog#pd{width:min(980px,96vw);max-height:92vh;border:0;border-radius:16px;padding:0;background:var(--bg);color:var(--ink)}
 dialog#pd::backdrop{background:#0009}
 #pd .in{padding:18px;display:grid;grid-template-columns:minmax(0,360px) minmax(0,1fr);gap:20px}
@@ -65,12 +73,14 @@ dialog#pd::backdrop{background:#0009}
 <main>
 <section id="results">
  <h2>Scoreboard</h2>
+ <div class="live" id="live1"><i></i><span></span></div>
  <p class="lede">Each model coached the same <span id="npos">42</span> positions from real openings. "Bluffed" means its first answer contained at least one false statement that code can check. Lower is better.</p>
  <div id="board"></div>
 </section>
 
 <section id="positions">
  <h2>All positions, every model</h2>
+ <div class="live" id="live2"><i></i><span></span></div>
  <p class="lede">Each board is one benchmark position. Each dot is one AI coach's answer on it. Tap a board to see what every model said, which claims were false, and what Stockfish says.</p>
  <div class="legend"><span><i class="dot c"></i>All claims true</span><span><i class="dot b"></i>Bluffed</span><span><i class="dot e"></i>Call failed</span><span><i class="dot"></i>Not run yet</span></div>
  <div class="pfilter" id="pfilter"></div>
@@ -80,6 +90,7 @@ dialog#pd::backdrop{background:#0009}
 
 <section id="bluffs">
  <h2>Wall of bluffs</h2>
+ <div class="live" id="live3"><i></i><span></span></div>
  <p class="lede">Real first answers from the models, with the claim the verifier caught. Red squares mark where the coach said something false.</p>
  <div class="wall" id="wall"></div>
 </section>
@@ -130,7 +141,7 @@ dialog#pd::backdrop{background:#0009}
  <details>
   <summary>Owner controls</summary>
   <p class="lede">Runs every position on the chosen models and saves the results. Real runs spend your API credit; a rehearsal uses simulated coaches, costs nothing and isn't saved.</p>
-  <div class="row" style="margin-top:12px"><input id="key" type="password" placeholder="Lab key" autocomplete="off" style="flex:1;min-width:200px"><label class="row"><input type="checkbox" id="sim"> Rehearsal (simulated, free)</label></div>
+  <div class="row" style="margin-top:12px"><input id="key" type="password" placeholder="Lab key" autocomplete="off" style="flex:1;min-width:200px"><label class="row"><input type="checkbox" id="sim"> Rehearsal (simulated, free)</label><label class="row"><input type="checkbox" id="skip" checked> Skip ones already done</label></div>
   <div class="models" id="models"></div>
   <div class="row"><button class="go" id="run">Run benchmark</button><button id="stop" disabled>Stop</button><button id="reset">Clear saved results</button></div>
   <div class="log" id="log" style="margin-top:12px">Ready.</div>
@@ -144,6 +155,7 @@ import { boardHTML, esc, evalBarHTML, whiteScore, evalText } from "/board.js";
 const $ = id => document.getElementById(id);
 const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
 let POS = [], META = null, RES = null, FILTER = "all";
+const BUSY = new Set(); let PREV = null, SEEN = null;
 
 async function load() {
   const [p, r] = await Promise.all([fetch("/api/positions").then(x => x.json()), fetch("/api/results").then(x => x.json())]);
@@ -160,7 +172,9 @@ function render(r) {
    <div class="stat cool"><b>0</b><span>false checkable claims reached the player with the verifier on</span></div>`
    : `<div class="stat"><b>Not run yet</b><span>Open Owner controls below to run the benchmark.</span></div>`;
 
-  RES = r; grid();
+  const old = RES; RES = r;
+  PREV = old ? old.grid || {} : null;
+  grid();
   if (!r.models.length) { $("board").innerHTML = `<div class="empty">No results yet.</div>`; $("wall").innerHTML = `<div class="empty">Bluffs will appear here after the first run.</div>`; return; }
   const max = Math.max(...r.models.map(m => m.bluffed / (m.answers || 1)), 0.01);
   $("board").innerHTML = `<div class="tablewrap"><table><thead><tr><th>Model</th><th>Bluffed</th><th>Kinds of false claim</th><th>Found best move</th><th>Evaluation right</th><th>Fixed after one check</th><th>Withheld</th><th>Cost / 1,000</th><th>Seconds</th></tr></thead><tbody>${
@@ -173,11 +187,13 @@ function render(r) {
     <td class="n">${m.costPer1000 != null ? "$" + m.costPer1000.toFixed(2) : '<span class="mute">free trial</span>'}</td><td class="n">${m.avgLatency ?? "–"}</td></tr>`; }).join("")
   }</tbody></table></div><p class="mute small">"Found best move" is the engine's top move or within 0.3 pawns of it. "Withheld" counts answers where a claim was still false after the repair, so the verifier held it back.</p>`;
 
+  const firstWall = SEEN === null; SEEN ||= new Set();
   $("wall").innerHTML = r.examples.map(e => {
+    const id = e.model + "|" + e.pos, fresh = !firstWall && !SEEN.has(id); SEEN.add(id);
     const sq = (String(e.claim) + " " + String(e.why)).match(/\b[a-h][1-8]\b/g) || [];
     const marks = {}; if (e.type === "board" || e.type === "text-move") sq.slice(0, 1).forEach(s => marks[s] = "bad");
     const flip = e.toMove === "black";
-    return `<article class="card ex"><div class="boardwrap">${evalBarHTML(e.bestScore, e.toMove, flip)}${boardHTML(e.fen, { marks })}</div>
+    return `<article class="card ex${fresh ? " fresh" : ""}"><div class="boardwrap">${evalBarHTML(e.bestScore, e.toMove, flip)}${boardHTML(e.fen, { marks })}</div>
      <div class="who">${esc(e.model)} <span class="mute small">· ${esc(e.lab)} · ${e.toMove} to move</span></div>
      <div class="claim"><span class="no">✗</span> ${esc(e.claim)}</div>
      <div class="truth">${esc(e.why)}${e.more > 0 ? ` (and ${e.more} more false claim${e.more > 1 ? "s" : ""})` : ""}</div>
@@ -205,8 +221,8 @@ function grid() {
   });
   $("pgrid").innerHTML = show.map(p => {
     const st = g[p.id] || {}, vals = Object.values(st), nb = vals.filter(x => x === "b").length;
-    const dots = (ran.length ? ran : order).map(m => `<i class="dot ${st[m.key] || ""}" title="${esc(m.label)}: ${{ c: "all claims true", b: "bluffed", e: "call failed" }[st[m.key]] || "not run yet"}"></i>`).join("");
-    return `<button class="pcard" data-p="${p.id}" aria-label="Position ${p.id}, ${esc(p.opening || "")}">
+    const dots = (ran.length ? ran : order).map(m => `<i class="dot ${st[m.key] || ""}${PREV && st[m.key] && !PREV[p.id]?.[m.key] ? " fresh" : ""}" title="${esc(m.label)}: ${{ c: "all claims true", b: "bluffed", e: "call failed" }[st[m.key]] || "not run yet"}"></i>`).join("");
+    return `<button class="pcard${BUSY.has(p.id) ? " busy" : ""}" data-p="${p.id}" aria-label="Position ${p.id}, ${esc(p.opening || "")}">
       ${boardHTML(p.fen, { coords: false })}
       <div class="t"><span>${p.id.toUpperCase()} · ${p.toMove === "white" ? "White" : "Black"}</span><span class="tally ${nb ? "no" : ""}">${vals.length ? `${nb}/${vals.length} bluffed` : ""}</span></div>
       <div class="o">${esc(p.opening || OPEN[p.category] || "")}</div>
@@ -242,6 +258,17 @@ async function detail(id) {
 $("pdclose").onclick = () => $("pd").close();
 $("pd").addEventListener("click", e => { if (e.target === $("pd")) $("pd").close(); });
 
+// ---- live view during a run: refresh the scoreboard, wall and grid after each answer
+let refreshing = false, again = false;
+async function refresh() {
+  if (refreshing) { again = true; return; }
+  refreshing = true;
+  try { render(await fetch("/api/results").then(x => x.json())); } catch {}
+  refreshing = false; if (again) { again = false; refresh(); }
+}
+function markBusy() { document.querySelectorAll(".pcard").forEach(c => c.classList.toggle("busy", BUSY.has(c.dataset.p))); }
+function live(text) { for (const id of ["live1", "live2", "live3"]) { $(id).classList.toggle("on", !!text); $(id).querySelector("span").textContent = text || ""; } }
+
 // ---- owner: run every position on the chosen models, a few at a time
 function owner(p) {
   try { $("key").value = sessionStorage.getItem("chessKey") || ""; } catch {}
@@ -263,10 +290,17 @@ $("run").onclick = async () => {
   if (!models.length) return log("Choose at least one model.");
   stop = false; $("run").disabled = true; $("stop").disabled = false;
   $("log").textContent = `${sim ? "Rehearsal" : "Real run"}: ${models.length} model(s) × ${POS.length} positions`;
-  const jobs = []; for (const pos of POS) for (const m of models) jobs.push({ m, pos: pos.id });
+  const have = RES?.grid || {}, skip = $("skip").checked && !sim;
+  const jobs = []; for (const pos of POS) for (const m of models) if (!(skip && ["c", "b"].includes(have[pos.id]?.[m]))) jobs.push({ m, pos: pos.id });
+  const total = jobs.length, label = Object.fromEntries(META.models.map(x => [x.key, x.label]));
+  if (!total) { log("Nothing left to run: every chosen model has answered every position."); $("run").disabled = false; $("stop").disabled = true; return; }
+  log(skip && total < POS.length * models.length ? `Skipping ${POS.length * models.length - total} answers already saved; ${total} to go.` : `${total} answers to go.`);
+  const going = new Map();
+  const status = () => live(going.size ? `Live · ${done}/${total} done · now checking ${[...going.values()].slice(0, 3).join(", ")}` : "");
   let done = 0, bluffs = 0;
   const work = async () => { while (jobs.length && !stop) {
-    const j = jobs.shift();
+    const j = jobs.shift(), tag = Symbol();
+    going.set(tag, `${label[j.m] || j.m} on ${j.pos.toUpperCase()}`); BUSY.add(j.pos); markBusy(); status();
     try {
       const r = await fetch("/api/bench-run", { method: "POST", headers: { "content-type": "application/json", "x-lab-key": key }, body: JSON.stringify({ model: j.m, pos: j.pos, simulate: sim }) }).then(x => x.json());
       done++;
@@ -274,10 +308,12 @@ $("run").onclick = async () => {
       else { if (r.raw?.bluffs) bluffs++; log(`${done}. ${r.label} ${j.pos}: ${r.raw?.bluffs ? `✗ ${r.raw.bluffs} false claim(s) → ${r.repaired ? "fixed" : "withheld"}` : "✓ all claims true"}`); }
       if (r.error && /key/i.test(r.error)) { stop = true; }
     } catch (e) { log(`${j.m} ${j.pos}: ${e.message}`); }
+    going.delete(tag); if (![...going.values()].some(v => v.endsWith(j.pos.toUpperCase()))) BUSY.delete(j.pos);
+    status(); if (!sim) refresh(); else markBusy();
   } };
   await Promise.all([work(), work(), work()]);
   log(`Finished: ${done} answers, ${bluffs} bluffed.${sim ? " (Rehearsal: not saved.)" : ""}`);
-  $("run").disabled = false; $("stop").disabled = true; if (!sim) load();
+  BUSY.clear(); live(""); $("run").disabled = false; $("stop").disabled = true; if (!sim) refresh(); else markBusy();
 };
 load().catch(e => { $("stats").innerHTML = `<div class="stat"><b>Error</b><span>${esc(e.message)}</span></div>`; });
 </script>
